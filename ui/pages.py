@@ -125,11 +125,11 @@ def page_overview() -> None:
         if r.district not in chosen_districts or LEVEL_NAMES[r.level] not in chosen_levels:
             continue
         top = max((f for d in r.dimensions for f in d.findings), key=lambda f: f.points, default=None)
-        row = {"门店（仿真）": store_title(r), "编号": r.store_id, "区域": r.district, "类别": r.category,
-               "总分": r.total, "等级": LEVEL_NAMES[r.level]}
+        row = {"门店（仿真）": store_title(r), "总分": r.total, "等级": LEVEL_NAMES[r.level],
+               "主要结论": top.text if top and top.points else "无明显风险信号"}
         for d in r.dimensions:
             row[d.name] = f"{STATE_STYLE[d.state][2]} {'—' if d.score is None else f'{d.score:g}'}"
-        row["主要结论"] = top.text if top and top.points else "无明显风险信号"
+        row.update({"区域": r.district, "类别": r.category, "编号": r.store_id})
         rows.append(row)
     st.dataframe(rows, hide_index=True, width="stretch",
                  column_config={"总分": st.column_config.ProgressColumn("总分", min_value=0, max_value=100, format="%d")})

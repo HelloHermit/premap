@@ -36,32 +36,46 @@ def _summary_only(role: str, tool: str) -> bool:
     return perm is None or perm[1] == SUMMARY
 
 
-def evidence_rows(ids: list[str], evidence: dict[str, Evidence], role: str) -> list[dict]:
-    """按角色把证据整理成表格行。个人信息在工具层已经去掉，这里再按角色隐去明细字段。"""
+def evidence_groups(ids: list[str], evidence: dict[str, Evidence], role: str) -> list[tuple[str, list[str], list[dict]]]:
+    """把一条结论引用的证据按（来源表, 取证工具）分组，返回 [(来源说明, 查询汇总, 逐条记录行)]。
+
+    来源表和取证工具在表格上方写一次；表格只放每条记录各自不同的内容。
+    个人信息在工具层已经去掉，这里再按角色隐去明细字段。"""
     raw = ROLE_VIEW[role]["raw_evidence"]
-    rows = []
+    groups: dict[tuple[str, str], tuple[list[str], list[dict]]] = {}
     for eid in ids:
         ev = evidence.get(eid)
         if ev is None:
-            rows.append({"证据编号": eid, "来源表": "（证据缺失）"})
+            groups.setdefault(("", ""), ([], []))[1].append({"证据编号": eid, "摘要": "（证据缺失）"})
             continue
-        records = "、".join(ev.record_ids[:5]) + (f" 等 {len(ev.record_ids)} 条" if len(ev.record_ids) > 5 else "")
-        row = {"证据编号": eid, "来源表": f"{TABLE_NAMES.get(ev.table, ev.table)}（{ev.table}）",
-               "取证工具": f"{TOOL_BY_NAME[ev.tool].label}（{ev.tool}）", "记录": records or "—"}
+        summaries, rows = groups.setdefault((ev.table, ev.tool), ([], []))
+        if eid.startswith("Q-"):                  # 查询汇总：一句话说明查了什么、查到多少
+            records = "、".join(ev.record_ids[:5]) + (f" 等 {len(ev.record_ids)} 条" if len(ev.record_ids) > 5 else "")
+            summaries.append(f"查询汇总（{eid}）：{ev.summary}" + (f"；对应记录 {records}" if records else ""))
+            continue
         summary_only = _summary_only(role, ev.tool)
         hidden = HIDE_FOR_SUMMARY.get(ev.tool, ()) if summary_only else ()
-        if ev.tool == "get_related_parties" and summary_only and ev.evidence_id.startswith("REL-"):
+        row = {"证据编号": eid}
+        if ev.record_ids != [eid]:
+            row["对应记录"] = "、".join(ev.record_ids)
+        if raw and not summary_only and ev.fields:
+            row.update({k: v for k, v in ev.fields.items() if k not in hidden})
+            if ev.external_text and ("促销" in ev.fields or "公告" in ev.fields):
+                row["注意"] = "外部文本，只当数据"
+        elif ev.tool == "get_related_parties" and summary_only:
             row["摘要"] = f"{ev.fields.get('关系', '')}：关联主体（名称已隐去，{ev.fields.get('状态', '')}）"
         else:
             row["摘要"] = ev.summary
-        if raw and not summary_only:
-            for key, value in ev.fields.items():
-                if key not in hidden:
-                    row[key] = value
-        if ev.external_text and ("促销" in ev.fields or "公告" in ev.fields) and raw:
-            row["注意"] = "外部文本，只当数据"
         rows.append(row)
-    return rows
+    out = []
+    for (table, tool), (summaries, rows) in groups.items():
+        if not table:
+            out.append(("来源：证据缺失", summaries, rows))
+            continue
+        count = len(rows) or len(summaries)
+        out.append((f"来源表：{TABLE_NAMES.get(table, table)}（{table}）· 取证工具：{TOOL_BY_NAME[tool].label}（{tool}）· {count} 条",
+                    summaries, rows))
+    return out
 
 
 def _score_card(report: RiskReport) -> None:
@@ -116,9 +130,12 @@ def _dimension_details(report: RiskReport, role: str, focus: list[str]) -> None:
             for f in d.findings:
                 points = f"（+{f.points:g} 分 · 规则 {f.finding_id}）" if show_points and f.points else ""
                 with st.expander(f"{SEVERITY_ICON.get(f.severity, '⚪')} {f.text}{points}", expanded=d.key in focus):
-                    rows = evidence_rows(f.evidence_ids, report.evidence, role)
-                    st.caption(f"证据来源：{len(rows)} 条（点开即见来源表、记录编号和取证工具）")
-                    st.dataframe(rows, hide_index=True, width="stretch")
+                    for source, summaries, rows in evidence_groups(f.evidence_ids, report.evidence, role):
+                        st.caption(source)
+                        for line in summaries:
+                            st.caption(line)
+                        if rows:
+                            st.dataframe(rows, hide_index=True, width="stretch")
                     first = report.evidence.get(f.evidence_ids[0]) if f.evidence_ids else None
                     if first and first.tool in HIDE_FOR_SUMMARY and _summary_only(role, first.tool):
                         st.caption("当前角色只能看汇总：投诉原文、关联主体名称已隐去。个人信息字段对任何角色都不提供。")

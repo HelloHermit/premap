@@ -87,7 +87,10 @@ def test_report_has_five_dimensions_states_and_evidence():
     # 每条结论都是可展开的，展开后是证据表（来源表 + 记录编号）
     assert len(at.expander) >= 10
     frames = [df.value for df in at.dataframe]
-    assert frames and all("来源表" in f.columns and "证据编号" in f.columns for f in frames)
+    assert frames and all("证据编号" in f.columns for f in frames)
+    captions = [c.value for c in at.caption]
+    assert sum("来源表：" in c and "取证工具：" in c for c in captions) >= 10   # 每条结论都写明证据来源
+    assert any(c.startswith("查询汇总（Q-complaints-S002）") for c in captions)
 
 
 def columns_after_high_case(role: str) -> set[str]:
