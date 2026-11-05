@@ -133,7 +133,7 @@ def search_merchant(data: DataSource, name: str, district: Optional[str] = None)
         merchant = data.merchant(store["merchant_id"]) or {}
         candidates.append({"store_id": store["store_id"], "store_name": store["store_name"], "district": store["district"],
                            "address": store["address"], "category": store["category"],
-                           "merchant_masked": _mask_company(merchant.get("merchant_name", "")),
+                           "merchant_masked": mask_company(merchant.get("merchant_name", "")),
                            "established": merchant.get("established_date", "")})
     ev = Evidence(f"Q-stores-{normalize(name)[:16]}", "search_merchant", "stores", [c["store_id"] for c in candidates],
                   f"门店检索“{name}”：命中 {len(candidates)} 家", {"命中门店": "、".join(c["store_id"] for c in candidates) or "无"})
@@ -259,7 +259,7 @@ def get_store_operations(data: DataSource, store: dict) -> ToolResult:
     return ToolResult("get_store_operations", store["store_id"], data_out, evidence)
 
 
-def _mask_company(name: str) -> str:
+def mask_company(name: str) -> str:
     """候选列表里的主体名部分隐去，只用来区分重名门店。"""
     if len(name) <= 6:
         return name

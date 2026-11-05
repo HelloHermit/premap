@@ -52,8 +52,12 @@ def _derived(value: float, raw: list[float]) -> bool:
     return False
 
 
+LEGEND = re.compile(r"[<＜≥>]\s*[0-9]+\s*分?\s*(的)?(为)?\s*(低危|中危|高危)|[0-9]+\s*[–\-~～至到]\s*[0-9]+\s*分?\s*(的)?(为)?\s*(低危|中危|高危)")
+
+
 def mentioned_levels(reply: str) -> set[str]:
-    """回复里（未被否定地）提到了哪些等级。"""
+    """回复里（未被否定地）提到了哪些等级。“≥65 高危”这类分档说明不算。"""
+    reply = LEGEND.sub("", reply or "")
     found = set()
     for level, words in LEVEL_WORDS.items():
         for word in words:

@@ -162,6 +162,9 @@ class TurnResult:
     model_mode: str = "off"          # 本轮实际使用的模型模式
     model_notes: list[str] = field(default_factory=list)
     denied: list[Decision] = field(default_factory=list)
+    focus: list[str] = field(default_factory=list)          # 用户明确要看明细的维度（界面默认展开）
+    pending_calls: list[ToolCall] = field(default_factory=list)  # 重名待选时暂存的已通过调用
+    own_store_id: str = ""                                   # 商户身份绑定的本店
 
     def stage_status(self, stage: str) -> str:
         """某阶段的总体状态：有拦截算拦截，有等待算等待，没有记录算未执行。"""
