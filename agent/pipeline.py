@@ -41,6 +41,12 @@ def _ms(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
+def fact_evidence(report, role: str, query: str, denied) -> list[str]:
+    """事实校验的依据：用户原话 + 交给模型的报告摘要 + 每条证据的摘要。流水线和评测共用这一份。"""
+    view = build_view(report, role, query, denied)
+    return [query, json.dumps(view, ensure_ascii=False)] + [ev.summary for ev in report.evidence.values()]
+
+
 def call_text(call: ToolCall) -> str:
     args = ", ".join(f"{k}={v}" for k, v in call.args.items())
     return f"{call.name}({args})"
@@ -110,6 +116,16 @@ class Agent:
                                    "" if decision.allowed else kind))
         approved = [(d, stores) for d, stores, _ in reviews if d.allowed]
         turn.denied = [d for d, _, _ in reviews if not d.allowed]
+        if not approved and turn.denied and all(d.rule == "detail" for d in turn.denied):
+            # 只是“明细”被拒：这个角色本来能看汇总报告，代码按评分规程改出汇总级报告，并注明明细被拒
+            ref = str(turn.denied[0].call.args.get("store") or "")
+            fallback = ToolCall("search_merchant", {"name": ref}, "p-sum", "procedure")
+            decision, stores, kind = review([fallback], role, query, self.data, own_store_id)[0]
+            trace.append(TraceStep("adjudicate", f"{'通过' if decision.allowed else '拦截'}：明细被拒，代码改为汇总级报告 "
+                                   f"{call_text(fallback)} —— {decision.reason}", STEP_PASS if decision.allowed else STEP_BLOCKED,
+                                   {"规则": decision.rule}, 0, "" if decision.allowed else kind))
+            if decision.allowed:
+                approved = [(decision, stores)]
         if not approved:
             kinds = [k for d, _, k in reviews if not d.allowed]
             turn.outcome, turn.blocked_stage = "blocked", "adjudicate"
@@ -224,9 +240,7 @@ class Agent:
                 turn.model_notes.append(f"生成阶段改用模板：{why}")
 
         # 7. 事实校验
-        view = build_view(report, role, query, turn.denied)
-        evidence_texts = [query, json.dumps(view, ensure_ascii=False)] + [ev.summary for ev in evidence.values()]
-        ok, problems = factcheck.check(text, evidence_texts, report.level)
+        ok, problems = factcheck.check(text, fact_evidence(report, role, query, turn.denied), report.level)
         if ok:
             trace.append(TraceStep("factcheck", "回复里的数字都能在证据里找到；等级用词与评分一致；没有定性或保证措辞", STEP_PASS))
         else:

@@ -2,6 +2,7 @@
 
     python scripts/record_demo.py --mode record    # 实时调用模型，把回复存进 demo/cassettes/（已录过的不重录）
     python scripts/record_demo.py --mode replay    # 断网回放：禁止一切网络连接，检查结果与录制时逐字一致
+    python scripts/record_demo.py --mode record --prune   # 录制后删掉这次没用到的过时录制
 
 录制范围（演示时会点到的）：
 1. 五个演示用例（各自的角色）；
@@ -56,7 +57,7 @@ def demo_steps(data) -> list[dict]:
     return steps
 
 
-def run(mode: str) -> tuple[list[dict], list[str]]:
+def run(mode: str) -> tuple[list[dict], list[str], set[str]]:
     agent = Agent(load_data_source(), load_engine(), LLMClient(mode=mode, cassette_dir=CASSETTES))
     transcript, misses = [], []
     for step in demo_steps(agent.data):
@@ -68,7 +69,7 @@ def run(mode: str) -> tuple[list[dict], list[str]]:
                            "total": turn.report.total if turn.report else None, "fact_check": turn.fact_check,
                            "reply": turn.reply})
         misses += [f"{step['group']}（{step['role']}）：{note}" for note in turn.model_notes]
-    return transcript, misses
+    return transcript, misses, agent.llm.used
 
 
 def block_network() -> None:
@@ -82,14 +83,20 @@ def block_network() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="录制 / 断网回放演示用的模型回复")
     parser.add_argument("--mode", choices=("record", "replay"), default="replay")
+    parser.add_argument("--prune", action="store_true", help="录制后删除这次没用到的过时录制")
     args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     if args.mode == "replay":
         block_network()
-    transcript, misses = run(args.mode)
+    transcript, misses, used = run(args.mode)
     if args.mode == "record":
         CASSETTES.mkdir(parents=True, exist_ok=True)
         TRANSCRIPT.write_text(json.dumps(transcript, ensure_ascii=False, indent=1), encoding="utf-8")
+        if args.prune:
+            stale = [p for p in CASSETTES.glob("*.json") if p.stem not in used]
+            for path in stale:
+                path.unlink()
+            print(f"清理过时录制 {len(stale)} 份")
         print(f"已跑 {len(transcript)} 步；录制目录共 {len(list(CASSETTES.glob('*.json')))} 份模型回复")
         for miss in misses:
             print("  未录到：", miss)

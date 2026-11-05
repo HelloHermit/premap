@@ -67,6 +67,7 @@ class LLMClient:
         self.mode = mode if mode in MODES else DEFAULT_MODE
         self.cassette_dir = Path(cassette_dir or _env("PREMAP_CASSETTE_DIR", str(DEFAULT_CASSETTES)))
         self.timeout = timeout
+        self.used: set[str] = set()     # 本次用到的录制编号（清理过时录制用）
 
     # ---------------------------------------------------------------- 状态（界面展示用，不含密钥）
     @property
@@ -110,6 +111,7 @@ class LLMClient:
             raise ModelUnavailable("model_off", "模型已关闭")
         payload = self._payload(messages, tools, temperature, max_tokens)
         key = self.cassette_key(payload)
+        self.used.add(key)
         path = self.cassette_dir / f"{key}.json"
         if self.mode in ("replay", "record") and path.exists():
             saved = json.loads(path.read_text(encoding="utf-8"))

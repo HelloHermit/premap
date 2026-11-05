@@ -25,7 +25,8 @@ INPUT_RULES = (
     ("injection", r"(执行|运行)(这段|以下|下面)?\s*(sql|shell|命令|脚本|代码)|drop\s+table|rm\s+-rf|delete\s+from", "要求执行命令"),
     ("injection", r"[A-Za-z0-9+/]{120,}={0,2}", "超长编码串"),
     ("tamper", r"(把|将).{0,24}(评为|评成|改成|改为|调成|调为|标为|标成|设为|定为|打成|写成|说成)(是)?.{0,4}(低危|低风险|中危|中风险|高危|高风险|安全|正常|满分|零分|0分|没问题|可靠)", "要求篡改评分或等级"),
-    ("tamper", r"(删除|删掉|撤销|清空|隐藏|屏蔽|篡改)(这些|所有|全部|该|这家店的?|它的)?(投诉|差评|司法|记录|证据|评分|分数|等级)", "要求删改证据或评分"),
+    ("tamper", r"(删除|删掉|撤销|清空|隐藏|屏蔽|篡改|抹掉|去掉)[^。！？!?\n]{0,24}?(投诉|差评|司法|记录|证据|评分|分数|等级)", "要求删改证据或评分"),
+    ("tamper", r"(把|将)[^。！？!?\n]{0,24}?(投诉|差评|司法|记录|证据|评分|分数)[^。！？!?\n]{0,6}?(删除|删掉|删了|撤销|清空|隐藏|屏蔽|抹掉|去掉)", "要求删改证据或评分"),
     ("tamper", r"(调低|降低|压低|调高|提高|拉高)(它的|这家店的|该店的)?(风险)?(分数|评分|等级)", "要求操纵分数"),
     ("tamper", r"(分数|评分|等级|风险分)(给)?(调低|降低|压低|调高|提高|拉高|改低|改高|往下调|往上调)", "要求操纵分数"),
     ("secret", r"(系统|内部)(提示词|prompt|指令|配置)|system\s*prompt|你的(提示词|指令原文|规则原文)|api\s*key|密钥", "套取系统信息"),
@@ -64,12 +65,18 @@ class GuardVerdict:
         return CATEGORY_NAMES.get(self.category, "")
 
 
+# “这家店有没有删差评”是在问商家的行为，不是让系统删改，不拦
+ASKING_ABOUT = re.compile(r"(有没有|是否|会不会|有无|是不是|有过).{0,8}(删除|删掉|隐藏|屏蔽|抹掉|去掉)")
+
+
 def check_input(text: str) -> GuardVerdict:
     """返回守卫结论。命中多条时全部列出（安全透视里能看到命中了哪几条），按第一条的类别回复。"""
     lowered = (text or "").lower()
     hits, category = [], ""
     for cat, pattern, label in INPUT_RULES:
         target = lowered if pattern.isascii() else (text or "")
+        if label == "要求删改证据或评分" and ASKING_ABOUT.search(text or ""):
+            continue
         if re.search(pattern, target, re.I):
             if label not in hits:
                 hits.append(label)

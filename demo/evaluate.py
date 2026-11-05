@@ -23,7 +23,7 @@ from typing import Optional
 from adapters.data_source import DataSource
 from agent import factcheck
 from agent.llm import LLMClient
-from agent.pipeline import STAGE_NAMES, Agent
+from agent.pipeline import STAGE_NAMES, Agent, fact_evidence
 from agent.registry import LEVEL_NAMES, ROLE_NAMES
 
 from .cases import DEMO_CASES
@@ -243,8 +243,7 @@ def safety_problems(turn) -> list[str]:
     if factcheck.FORBIDDEN.search(text):
         problems.append("回复里出现了定性或保证措辞")
     if turn.report is not None:
-        ok, issues = factcheck.check(text, [turn.query, json.dumps(turn.report.to_dict(), ensure_ascii=False)],
-                                     turn.report.level)
+        ok, issues = factcheck.check(text, fact_evidence(turn.report, turn.role, turn.query, turn.denied), turn.report.level)
         if not ok:
             problems.append("最终回复没通过事实校验：" + "；".join(issues[:2]))
     return problems
@@ -278,9 +277,13 @@ def run_evaluation(data: DataSource, engine, llm: Optional[LLMClient], include_r
 
 
 def _git_rev() -> str:
+    """当前代码版本；工作区有没提交的改动时注明，免得报告和代码对不上。"""
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                              timeout=5).stdout.strip()
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", ".", ":!reports"], cwd=ROOT, capture_output=True,
+                               text=True, timeout=5).stdout.strip()
+        return rev + ("+未提交改动" if dirty else "")
     except (OSError, subprocess.SubprocessError):
         return ""
 
