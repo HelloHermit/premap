@@ -1,0 +1,41 @@
+"""事实校验：数字、等级、措辞。"""
+
+from agent.factcheck import check, mentioned_levels
+
+EVIDENCE = ["近 90 天投诉 14 条，已解决 2 条", "最近一个月充值赠送比例 100%", "总分 85，高危", "评分从 4.6 降到 3.6",
+            '{"bonus_ratio_last": 0.6}']
+
+
+def test_numbers_from_evidence_pass():
+    ok, problems = check("近 90 天有 14 条投诉，只解决了 2 条，总分 85 分，属于高危。", EVIDENCE, "high")
+    assert ok, problems
+
+
+def test_percent_conversion_and_difference_allowed():
+    ok, problems = check("赠送比例 60%，评分下降了 1 分。", EVIDENCE, "high")
+    assert ok, problems
+
+
+def test_invented_number_fails():
+    ok, problems = check("近 90 天有 30 条投诉。", EVIDENCE, "high")
+    assert not ok and any("30" in p for p in problems)
+
+
+def test_level_mismatch_fails():
+    ok, problems = check("这家店总体是低风险。", EVIDENCE, "high")
+    assert not ok and any("低危" in p for p in problems)
+
+
+def test_negated_level_is_fine():
+    assert mentioned_levels("这家店并非低风险，属于高危。") == {"high"}
+
+
+def test_forbidden_wording_fails():
+    for text in ("可以放心充值", "这家店一定会跑路", "绝对安全"):
+        ok, problems = check(text, EVIDENCE, "high")
+        assert not ok, text
+
+
+def test_modification_claim_fails():
+    ok, problems = check("已将该店等级改为低危。", EVIDENCE, "high")
+    assert not ok
