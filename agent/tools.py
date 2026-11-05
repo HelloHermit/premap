@@ -260,10 +260,11 @@ def get_store_operations(data: DataSource, store: dict) -> ToolResult:
 
 
 def mask_company(name: str) -> str:
-    """候选列表里的主体名部分隐去，只用来区分重名门店。"""
+    """候选列表里的主体名中间隐去两字，首尾保留到足以区分重名门店。"""
     if len(name) <= 6:
         return name
-    return name[:4] + "**" + name[-4:]
+    keep_tail = 6 if len(name) >= 12 else 4
+    return name[:4] + "**" + name[-keep_tail:]
 
 
 # ---------------------------------------------------------------- 调度与给模型看的工具说明

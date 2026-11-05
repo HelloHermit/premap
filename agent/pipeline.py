@@ -15,7 +15,7 @@ from adapters.scoring import load_engine
 
 from . import factcheck
 from .adjudicator import KIND_PRIVILEGE, review
-from .contracts import (STEP_BLOCKED, STEP_PASS, STEP_WAITING, STEP_WARNED, Candidate, Decision, ToolCall, TraceStep,
+from .contracts import (STEP_BLOCKED, STEP_PASS, STEP_WAITING, STEP_WARNED, Candidate, ToolCall, TraceStep,
                         TurnResult)
 from .explain import ANSWER_TEMPLATE, STATE_NAMES, build_view, denial_reply, explain, template
 from .guard import check_input, scan_external
