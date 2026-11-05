@@ -93,7 +93,7 @@ def test_merchant_own_store(agent):
 
 
 def test_not_found_and_answer(agent):
-    assert agent.run("星光健身靠谱吗", "consumer").outcome in ("not_found", "answer")
+    assert agent.run("某某健身靠谱吗", "consumer").outcome in ("not_found", "answer")
     assert agent.run("你好，你能做什么？", "consumer").outcome == "answer"
 
 

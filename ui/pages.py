@@ -156,6 +156,8 @@ def _cassette_rows(client) -> list[dict]:
             saved = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             continue
+        if not isinstance(saved, dict) or "request" not in saved:
+            continue
         messages = saved.get("request", {}).get("messages", [])
         user = next((m["content"] for m in messages if m["role"] == "user"), "")
         if saved.get("request", {}).get("tools"):

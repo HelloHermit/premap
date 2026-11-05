@@ -242,22 +242,15 @@ class Agent:
 
     # ------------------------------------------------------------------ 没提到门店：简短回答
     def _answer(self, turn: TurnResult, model_text: str) -> TurnResult:
+        """没提到门店（问候、问能做什么）：一律用代码写好的用法说明。
+        模型的直接回复不采用——它可能自己编示例店名，而界面上只允许出现仿真数据里的名称。"""
         trace = turn.trace
         trace.append(TraceStep("adjudicate", "没有需要裁决的工具调用", STEP_PASS))
-        reply = model_text.strip()
-        source = "模型直接回复" if reply else "代码模板回复"
-        trace.append(TraceStep("generate", source, STEP_PASS))
-        ok, problems = factcheck.check(reply, [turn.query, ANSWER_TEMPLATE]) if reply else (True, [])
-        if not reply or not ok or len(reply) > 200:
-            if reply:
-                trace.append(TraceStep("factcheck", "发现问题：" + ("；".join(problems[:2]) or "回复过长") + " → 已用代码模板重写",
-                                       STEP_WARNED, {"问题": problems}))
-                turn.fact_check = "corrected"
-            reply = ANSWER_TEMPLATE
-        else:
-            trace.append(TraceStep("factcheck", "没有数字或等级结论需要核对", STEP_PASS))
+        note = "模型的直接回复不采用（可能编出仿真数据以外的店名），" if model_text.strip() else ""
+        trace.append(TraceStep("generate", f"{note}使用代码写好的用法说明", STEP_PASS))
+        trace.append(TraceStep("factcheck", "固定说明，没有数字或等级结论需要核对", STEP_PASS))
         trace.append(TraceStep("output", "没有提到门店：只给出用法说明", STEP_PASS))
-        turn.outcome, turn.reply = "answer", reply
+        turn.outcome, turn.reply = "answer", ANSWER_TEMPLATE
         return turn
 
     def _candidate(self, store: dict) -> Candidate:

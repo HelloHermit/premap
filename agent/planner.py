@@ -84,7 +84,7 @@ def propose(query: str, role: str, data: DataSource, llm: LLMClient | None) -> P
                               tools=tool_specs(), max_tokens=400)
             info = {"model": result.get("model"), "tokens": result.get("usage"), "ms": result.get("ms", 0),
                     "source": result.get("source"), "cassette": result.get("key"),
-                    "raw_calls": result.get("tool_calls"), "raw_text": (result.get("content") or "")[:300]}
+                    "raw_calls": result.get("tool_calls")}
             return Proposal(_parse_calls(result.get("tool_calls") or []), "model", (result.get("content") or "").strip(), info)
         except ModelUnavailable as error:
             fallback = error.message

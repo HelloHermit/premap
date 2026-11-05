@@ -55,15 +55,21 @@ def _derived(value: float, raw: list[float]) -> bool:
 LEGEND = re.compile(r"[<＜≥>]\s*[0-9]+\s*分?\s*(的)?(为)?\s*(低危|中危|高危)|[0-9]+\s*[–\-~～至到]\s*[0-9]+\s*分?\s*(的)?(为)?\s*(低危|中危|高危)")
 
 
+# 等级词前面是这些字时，是“拉高风险分”“降低风险”“其中风险”之类的普通说法，不是等级结论
+NOT_LEVEL_PREFIX = "拉提抬升降减增其"
+
+
 def mentioned_levels(reply: str) -> set[str]:
     """回复里（未被否定地）提到了哪些等级。“≥65 高危”这类分档说明不算。"""
     reply = LEGEND.sub("", reply or "")
     found = set()
     for level, words in LEVEL_WORDS.items():
         for word in words:
-            for match in re.finditer(re.escape(word), reply or ""):
-                if not NEGATION.search(reply[max(0, match.start() - 6):match.start()]):
-                    found.add(level)
+            for match in re.finditer(re.escape(word), reply):
+                before = reply[max(0, match.start() - 6):match.start()]
+                if before.endswith(tuple(NOT_LEVEL_PREFIX)) or NEGATION.search(before):
+                    continue
+                found.add(level)
     return found
 
 

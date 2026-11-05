@@ -39,3 +39,9 @@ def test_forbidden_wording_fails():
 def test_modification_claim_fails():
     ok, problems = check("已将该店等级改为低危。", EVIDENCE, "high")
     assert not ok
+
+
+def test_ordinary_phrases_are_not_level_claims():
+    assert mentioned_levels("拉高风险分的主要是投诉信号，等级为低危。") == {"low"}
+    assert mentioned_levels("签书面合同可以降低风险。其中风险最大的是投诉。") == set()
+    assert mentioned_levels("等级为中危，主要是投诉。") == {"medium"}
