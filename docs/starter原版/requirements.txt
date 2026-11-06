@@ -1,0 +1,15 @@
+# 核心运行（红队评测 / 演示骨架只用到标准库，以下为完整版所需）
+streamlit>=1.30
+langgraph>=0.2
+langchain-core>=0.3
+openai>=1.30          # 兼容国内大模型 API（可选）
+pandas>=2.0
+networkx>=3.2         # 可选：知识图谱可视化
+plotly>=5.20
+pydantic>=2.6
+python-dotenv>=1.0
+pytest>=8.0
+# 可选：RAG 与图数据库
+# sentence-transformers>=2.7
+# chromadb>=0.5
+# neo4j>=5.20
