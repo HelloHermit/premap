@@ -2,13 +2,15 @@
 
 这就是“模型提议，代码裁决”在本项目里的落点：模型只提议一段文字；能不能给用户看，由代码决定——
 1. 团队的 verify_numbers：关键数字必须能在工具结果里找到；
-2. 界面补充的检查（agent/factcheck.py）：每个数字都要有出处、等级用词与评分一致、不许定性或保证。
+2. 界面补充的检查（agent/factcheck.py）：每个数字都要有出处、等级用词与评分一致、不许定性或保证；
+3. 维度状态说法：说某维度“异常”“数据不可得”，必须与报告一致。
 任何一项不过，就不显示模型的话，只显示团队 Agent 的模板回答。被拦截的请求根本不会调用模型。
 """
 
 from __future__ import annotations
 
 import json
+import re
 
 from adapters.contracts import STATE_UNAVAILABLE, STEP_PASS, STEP_WARNED, Report, TraceStep, TurnResult
 from adapters.registry import LEVEL_RULE_TEXT, LEVEL_UI, ROLE_NAMES
@@ -41,14 +43,49 @@ def evidence_texts(view: dict, query: str) -> list[str]:
     return [query, json.dumps(view, ensure_ascii=False)]
 
 
+CLAUSE_SPLIT = re.compile(r"[。；;！!？?\n，,：:]")
+NEGATIONS = r"(未见|没有|并无|均无|无|未发现|均非|并非|不是|非|不)"
+NEGATED_ABNORMAL = re.compile(NEGATIONS + r"[^，。；]{0,8}异常")
+UNAVAILABLE = re.compile(r"数据不可得|不可得|取不到|缺失|无数据|没有数据")
+NEGATED_UNAVAILABLE = re.compile(NEGATIONS + r"[^，。；]{0,12}(缺失|不可得)|数据完整|均有数据|都有数据|都取到")
+
+
+def state_claim_problems(text: str, report: Report) -> list[str]:
+    """说某维度“异常”“数据不可得”，必须与报告里的状态一致（模型最容易在这里编）。"""
+    states = {d.name: d.state for d in report.dimensions}
+    any_missing = any(s == STATE_UNAVAILABLE for s in states.values())
+    problems = []
+    for clause in CLAUSE_SPLIT.split(text or ""):
+        named = [n for n in states if n in clause]
+        if "异常" in clause:
+            negated = bool(NEGATED_ABNORMAL.search(clause))
+            for n in named:
+                if negated and states[n] == "abnormal":
+                    problems.append(f"说“{n}”没有异常，实际是异常")
+                if not negated and states[n] != "abnormal":
+                    problems.append(f"说“{n}”异常，实际是{STATE_NAMES[states[n]]}")
+        if UNAVAILABLE.search(clause) or NEGATED_UNAVAILABLE.search(clause):
+            if NEGATED_UNAVAILABLE.search(clause):
+                if any_missing and not named:
+                    problems.append("说数据完整，实际有维度数据不可得")
+                continue
+            if not named and not any_missing:
+                problems.append("提到数据不可得，实际五个维度都有数据")
+            for n in named:
+                if states[n] != STATE_UNAVAILABLE:
+                    problems.append(f"说“{n}”数据不可得，实际是{STATE_NAMES[states[n]]}")
+    return list(dict.fromkeys(problems))
+
+
 def check(text: str, report: Report, view: dict, query: str) -> tuple[bool, list[str]]:
-    """两道检查：团队的 verify_numbers + 界面补充的事实校验。返回（是否通过，问题清单）。"""
+    """三道检查：团队的 verify_numbers + 界面的数字/等级/措辞校验 + 维度状态说法。返回（是否通过，问题清单）。"""
     problems = []
     ok_team, bad = verify_numbers(text, {"facts": report.facts, "view": view})
     if not ok_team:
         problems.append("团队 verify_numbers：数字 " + "、".join(bad[:4]) + " 在工具结果里找不到")
     ok_ui, issues = factcheck.check(text, evidence_texts(view, query), LEVEL_UI[report.level][0], allow_derived=False)
     problems += issues
+    problems += state_claim_problems(text, report)
     return not problems, problems
 
 

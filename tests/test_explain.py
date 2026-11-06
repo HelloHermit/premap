@@ -60,3 +60,16 @@ def test_off_mode_skips_model():
     turn = explain(high_turn(), LLMClient(mode="off"))
     assert turn.explanation_status == "off"
     assert explain_module.STATE_NAMES["unavailable"] == "数据不可得"
+
+
+def test_state_claims_must_match_report():
+    from agent.explain import state_claim_problems
+    report = high_turn().report                       # 五维都有数据；门店经营面正常，其余异常
+    assert state_claim_problems("门店经营面维度数据不可得。", report)
+    assert state_claim_problems("门店经营面异常。", report)
+    assert state_claim_problems("提到数据缺失。", report)
+    assert not state_claim_problems("投诉信号异常；门店经营面正常。", report)
+    assert not state_claim_problems("各维度状态均非“数据不可得”。没有维度状态为“数据不可得”。", report)
+    graph_missing = run(CASE_BY_KEY["normal"].query, "consumer", ["M0131"], fault="graph_query").report
+    assert not state_claim_problems("图谱关联数据不可得，总分可能偏低。", graph_missing)
+    assert state_claim_problems("数据完整。", graph_missing)
