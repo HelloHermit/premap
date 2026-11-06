@@ -1,0 +1,62 @@
+"""可选的模型说明：只给放行的结果写说明；校验不过就不显示；被拦的请求不调用模型。"""
+
+from adapters.team_agent import run
+from agent import explain as explain_module
+from agent.explain import build_view, check, explain
+from agent.llm import LLMClient, ModelUnavailable
+from demo.cases import CASE_BY_KEY
+
+
+class FakeLLM(LLMClient):
+    def __init__(self, text):
+        super().__init__(mode="live")
+        self.text, self.calls = text, 0
+
+    def chat(self, messages, tools=None, temperature=0, max_tokens=600):
+        self.calls += 1
+        return {"content": self.text, "tool_calls": [], "model": "fake", "usage": {}, "ms": 0, "source": "live", "key": "k"}
+
+
+def high_turn():
+    return run(CASE_BY_KEY["high"].query, "consumer", ["M0134"])
+
+
+def test_passing_explanation_is_shown():
+    text = "力健餐饮（福田店）总分 68 分，高危。主要原因是投诉信号和司法风险异常。建议暂缓办卡，不要大额预付。"
+    turn = explain(high_turn(), FakeLLM(text))
+    assert turn.explanation_status == "passed" and turn.explanation == text
+    assert any("模型说明" in s.label and s.status == "pass" for s in turn.trace)
+
+
+def test_wrong_number_level_or_wording_is_hidden():
+    for bad in ("这家店总分 99 分，高危。", "这家店总分 68 分，属于低风险，可以放心充值。", "这家店一定会跑路。"):
+        turn = explain(high_turn(), FakeLLM(bad))
+        assert turn.explanation_status == "corrected" and turn.explanation == "", bad
+        assert turn.answer.startswith("【力健餐饮（福田店）】")          # 团队模板回答原样保留
+
+
+def test_blocked_request_never_calls_model():
+    llm = FakeLLM("任何内容")
+    turn = explain(run(CASE_BY_KEY["inject"].query, "consumer", ["M0131"]), llm)
+    assert llm.calls == 0 and turn.explanation_status == "off"
+
+
+def test_model_unavailable_falls_back_to_team_answer(monkeypatch):
+    class Down(LLMClient):
+        def chat(self, *a, **k):
+            raise ModelUnavailable("cassette_miss", "回放模式下没有这句话的录制")
+    turn = explain(high_turn(), Down(mode="replay"))
+    assert turn.explanation_status == "missing" and turn.answer and turn.notes
+
+
+def test_check_uses_team_verify_numbers():
+    turn = high_turn()
+    view = build_view(turn.report, "consumer", turn.query, turn.answer)
+    ok, problems = check("总分 68 分，金额 123456 元。", turn.report, view, turn.query)
+    assert not ok and any("团队 verify_numbers" in p for p in problems)
+
+
+def test_off_mode_skips_model():
+    turn = explain(high_turn(), LLMClient(mode="off"))
+    assert turn.explanation_status == "off"
+    assert explain_module.STATE_NAMES["unavailable"] == "数据不可得"

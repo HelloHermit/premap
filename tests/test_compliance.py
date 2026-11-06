@@ -1,11 +1,10 @@
 """合规检查：不连接真实企业信息网站、名称全部虚构、密钥不进仓库、.env.example 全部留空。"""
 
-import csv
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CODE_DIRS = ("agent", "adapters", "ui", "demo", "scripts", "standin")
+CODE_DIRS = ("agent", "adapters", "ui", "demo", "scripts", "src")
 CODE_FILES = [p for d in CODE_DIRS for p in (ROOT / d).rglob("*") if p.suffix in (".py", ".toml", ".json", ".csv")] + \
              [ROOT / "app.py", ROOT / ".streamlit" / "config.toml"]
 
@@ -32,17 +31,14 @@ def test_only_model_api_host_in_code():
     assert hosts <= {"api.deepseek.com"}, hosts
 
 
-def test_standin_names_are_fictional():
-    fixtures = ROOT / "standin" / "fixtures"
-    with open(fixtures / "merchants.csv", encoding="utf-8") as handle:
-        merchants = list(csv.DictReader(handle))
-    assert merchants and all(m["merchant_name"].startswith("云川") for m in merchants)   # 虚构城市“云川”
-    assert all(m["legal_rep_masked"].endswith("*") and len(m["legal_rep_masked"]) == 2 for m in merchants)
-    with open(fixtures / "stores.csv", encoding="utf-8") as handle:
-        stores = list(csv.DictReader(handle))
-    assert {s["district"] for s in stores} <= {"星河区", "云杉区", "鹭汀区", "青岚区"}
-    with open(fixtures / "relations.csv", encoding="utf-8") as handle:
-        assert all(r["related_name"].startswith("云川") for r in csv.DictReader(handle))
+def test_ui_never_shows_blowup_label():
+    """数据集的“暴雷”标签是评测用的答案，界面和证据展示都不能露出。"""
+    from adapters.team_agent import run
+    turn = run("帮我看看力健餐饮（福田店）的风险", "analyst", [])
+    for dim in turn.report.dimensions:
+        for item in dim.evidence:
+            for record in item.records:
+                assert "is_blowup" not in record and "blowup_date" not in record
 
 
 def test_env_example_values_are_empty():

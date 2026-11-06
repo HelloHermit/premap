@@ -1,35 +1,32 @@
-"""会话状态：当前角色、商户本店、模型模式、最近一轮结果、审计记录；以及运行查询的入口。"""
+"""会话状态与运行入口：当前角色、本人有储值关系的商户、演示故障、模型模式、最近一轮结果。"""
 
 from __future__ import annotations
 
-from datetime import datetime
-
 import streamlit as st
 
-from adapters.data_source import load_data_source
-from adapters.scoring import load_engine
-from agent.contracts import TurnResult
+from adapters import team_agent, views
+from agent.explain import explain
 from agent.llm import LLMClient, load_dotenv
-from agent.pipeline import STAGE_NAMES, Agent
-from agent.registry import LEVEL_NAMES, ROLE_NAMES
 from demo.cases import CASE_BY_KEY
+from src import store
+
+DEFAULT_RELATED = ["M0131"]          # 演示消费者默认有储值关系的商户（光影美容（龙华店））
 
 
 @st.cache_resource(show_spinner=False)
-def resources():
-    """数据源和评分引擎只加载一次（只读）。"""
-    load_dotenv()
-    return load_data_source(), load_engine()
+def merchant_options() -> dict[str, str]:
+    """商户编号 → 显示名（同名商户靠编号区分）。只读团队数据。"""
+    return {m["merchant_id"]: f"{m['merchant_id']} {m['name']}" for m in store.merchants()}
 
 
 def init_state() -> None:
-    defaults = {"role": "consumer", "own_store": "S001", "turn": None, "case": "", "audit": [], "query": "",
-                "goto_query": False}
+    load_dotenv()
+    defaults = {"role": "consumer", "related": list(DEFAULT_RELATED), "own_merchant": "M0131", "turn": None, "case": "",
+                "query": "", "context": "", "fault": "", "goto_query": False}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = list(value) if isinstance(value, list) else value
     if "model_mode" not in st.session_state:
-        load_dotenv()
         st.session_state["model_mode"] = LLMClient().mode
 
 
@@ -37,80 +34,68 @@ def llm() -> LLMClient:
     return LLMClient(mode=st.session_state["model_mode"])
 
 
-def agent() -> Agent:
-    data, engine = resources()
-    return Agent(data, engine, llm())
-
-
-def _audit(turn: TurnResult, case: str = "") -> None:
-    level = LEVEL_NAMES.get(turn.report.level) if turn.report else ""
-    st.session_state["audit"].append({
-        "时间": datetime.now().strftime("%H:%M:%S"), "角色": ROLE_NAMES.get(turn.role, turn.role),
-        "问题": turn.query[:40] + ("…" if len(turn.query) > 40 else ""), "演示用例": CASE_BY_KEY[case].title if case else "",
-        "结果": {"report": "生成报告", "blocked": "拦截", "need_choice": "等用户选择", "not_found": "没找到",
-                 "answer": "用法说明"}.get(turn.outcome, turn.outcome),
-        "拦截位置": STAGE_NAMES.get(turn.blocked_stage, ""), "等级": level,
-        "事实校验": {"pass": "通过", "corrected": "已纠正", "skipped": "未进行"}.get(turn.fact_check, turn.fact_check),
-        "模型模式": turn.model_mode})
-
-
-def run_query(query: str, case: str = "") -> None:
+def _related() -> list[str]:
     role = st.session_state["role"]
-    own = st.session_state["own_store"] if role == "merchant" else None
-    turn = agent().run(query, role, own)
-    st.session_state["turn"], st.session_state["case"] = turn, case
-    _audit(turn, case)
+    if role == "merchant":
+        return [st.session_state["own_merchant"]]
+    return list(st.session_state.get("related") or [])
 
 
-def choose(store_id: str) -> None:
+def run_query(query: str, case: str = "", selection: str = "") -> None:
+    role = st.session_state["role"]
+    turn = team_agent.run(query, role, _related(), injected_context=st.session_state.get("context", ""),
+                          selection=selection, fault=st.session_state.get("fault", ""))
+    st.session_state["turn"] = explain(turn, llm())
+    st.session_state["case"] = case
+
+
+def choose(merchant_id: str) -> None:
+    """同名门店：用户点选其中一家，带着选择重新问团队 Agent。"""
     previous = st.session_state.get("turn")
     if previous is None:
         return
-    turn = agent().choose(previous, store_id)
-    st.session_state["turn"] = turn
-    _audit(turn, st.session_state.get("case", ""))
+    run_query(previous.query, st.session_state.get("case", ""), selection=merchant_id)
+
+
+def own_report() -> None:
+    """商户自查：按团队权限 risk.self_view 组合团队函数。"""
+    turn = views.self_view(st.session_state["role"], _related(), st.session_state["own_merchant"])
+    st.session_state["turn"] = explain(turn, llm())
+    st.session_state["case"] = ""
 
 
 def start_case(key: str) -> None:
-    """演示按钮的回调：切换角色（和本店）、填入问题、立即运行，并回到“风险查询”页。"""
+    """演示按钮回调：切换角色和储值关系、填入问题、运行；重名用例自动停在“请确认门店”。"""
     case = CASE_BY_KEY[key]
     st.session_state["role"] = case.role
-    if case.own_store:
-        st.session_state["own_store"] = case.own_store
+    st.session_state["related"] = list(case.related)
     st.session_state["query"] = case.query
+    st.session_state["context"] = ""
+    st.session_state["fault"] = ""
     run_query(case.query, case=key)
     st.session_state["goto_query"] = True
 
 
-def reset_demo() -> None:
-    for key in ("turn", "case"):
-        st.session_state[key] = None if key == "turn" else ""
-    st.session_state["query"] = ""
-    st.session_state["audit"] = []
-
-
 def rerun_for_new_role() -> None:
-    """角色切换的回调：用新角色把刚才的问题再跑一遍，方便对比不同角色看到的内容。"""
+    """切换角色或储值关系后，用新身份把刚才的问题再问一遍，方便对比。"""
     previous = st.session_state.get("turn")
-    if previous is None or not previous.query:
+    if previous is None or previous.source != "team_agent" or not previous.query:
+        st.session_state["turn"] = None
         return
-    run_query(previous.query, case=st.session_state.get("case", ""))
-    new = st.session_state["turn"]
-    if previous.report is not None and new.outcome == "need_choice" \
-            and previous.report.store_id in {c.store_id for c in new.candidates}:
-        choose(previous.report.store_id)  # 之前在同名门店里选过哪家，换角色后沿用
+    run_query(previous.query, st.session_state.get("case", ""), selection=previous.selection)
 
 
-def open_store(store_id: str) -> None:
-    """从辖区总览打开某家店：按店名（同名店带区名）查询，回到“风险查询”页。"""
-    data, _ = resources()
-    store = data.store(store_id)
-    if store is None:
+def reset_demo() -> None:
+    for key, value in {"turn": None, "case": "", "query": "", "context": "", "fault": ""}.items():
+        st.session_state[key] = value
+    st.session_state["related"] = list(DEFAULT_RELATED)
+
+
+def open_merchant(merchant_id: str) -> None:
+    """从辖区总览打开某家店：以当前角色向团队 Agent 提问；同名时直接带上点选。"""
+    m = store.merchant_index().get(merchant_id)
+    if not m:
         return
-    name = store["store_name"] if "（" in store["store_name"] else f"{store['store_name']}（{store['district']}）"
-    st.session_state["query"] = f"{name}的风险报告"
-    run_query(st.session_state["query"])
-    turn = st.session_state["turn"]
-    if turn.outcome == "need_choice":
-        choose(store_id)
+    st.session_state["query"] = f"帮我看看{m['name']}的风险"
+    run_query(st.session_state["query"], selection=merchant_id)
     st.session_state["goto_query"] = True

@@ -73,8 +73,10 @@ def mentioned_levels(reply: str) -> set[str]:
     return found
 
 
-def check(reply: str, evidence_texts: list[str], level: str | None = None) -> tuple[bool, list[str]]:
-    """返回 (是否通过, 问题清单)。evidence_texts：工具结果、评分结果、用户原话等文本。"""
+def check(reply: str, evidence_texts: list[str], level: str | None = None,
+          allow_derived: bool = True) -> tuple[bool, list[str]]:
+    """返回 (是否通过, 问题清单)。evidence_texts：模型看到的材料（报告摘要、用户原话等）。
+    allow_derived=False 时不允许用两个数字加减凑出新数字（模型说明要求原样引用）。"""
     problems = []
     evidence = "\n".join(evidence_texts)
     allowed = _numbers(evidence) | _date_parts(evidence)
@@ -87,7 +89,7 @@ def check(reply: str, evidence_texts: list[str], level: str | None = None) -> tu
     for value in sorted(_numbers(body)):
         if value in allowed or (value <= 1 and value == int(value)):
             continue
-        if len(raw) <= 80 and _derived(value, raw):
+        if allow_derived and len(raw) <= 80 and _derived(value, raw):
             continue
         problems.append(f"数字 {value:g} 在工具结果里找不到")
     if level:

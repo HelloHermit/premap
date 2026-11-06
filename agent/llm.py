@@ -3,11 +3,16 @@
 - live：实时调用模型。
 - record：实时调用并把回复存进 demo/cassettes/（同一请求已录过就直接用录好的，保证演示逐字不变）。
 - replay：只读 demo/cassettes/，**不联网**。现场演示用这个，断网也能跑。
-- off：不调用模型，流水线全部用规则和模板。
+- off：不调用模型，只显示团队 Agent 的模板回答（与团队约定的 MOCK_MODE=1 相同）。
 
-录制文件按“请求内容”的哈希命名：同样的角色提示词 + 同样的用户原话 + 同样的证据，才会命中同一份录制。
-没命中（或没密钥、网络不通）时抛 ModelUnavailable，流水线改用规则/模板继续，并在决策链里写明。
+本项目里模型只做一件可选的事：给团队 Agent 已经算好的结果写一段说明（见 agent/explain.py）。
+拦不拦、几分、什么等级都由团队代码决定，与模型无关。
+
+录制文件按“请求内容”的哈希命名：同样的提示词 + 同样的报告摘要，才会命中同一份录制（与模型名无关，
+队友把模型名写成 deepseek-chat 也能回放）。没命中、没密钥或网络不通时抛 ModelUnavailable，界面改显示团队模板。
 密钥只从环境变量 / 本机 .env 读取，不写进录制文件、日志和决策链。
+
+环境变量同时认团队起步包的写法：LLM_API_KEY、LLM_BASE_URL、LLM_MODEL、MOCK_MODE。
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_MODE = "replay"
 DEFAULT_CASSETTES = ROOT / "demo" / "cassettes"
 MODES = ("live", "record", "replay", "off")
-MODE_NAMES = {"live": "实时调用", "record": "实时调用并录制", "replay": "回放录制（不联网）", "off": "关闭模型（规则与模板）"}
+MODE_NAMES = {"live": "实时调用", "record": "实时调用并录制", "replay": "回放录制（不联网）", "off": "关闭模型（只用团队模板）"}
 
 
 class ModelUnavailable(Exception):
@@ -59,11 +64,13 @@ def _env(name: str, default: str) -> str:
 
 class LLMClient:
     def __init__(self, mode: str | None = None, cassette_dir: Path | str | None = None, timeout: int = 25):
-        self.base_url = _env("PREMAP_MODEL_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
-        self.model = _env("PREMAP_MODEL_NAME", DEFAULT_MODEL)
-        self._api_key = (os.environ.get("PREMAP_MODEL_API_KEY") or "").strip()
+        self.base_url = _env("PREMAP_MODEL_BASE_URL", _env("LLM_BASE_URL", DEFAULT_BASE_URL)).rstrip("/")
+        self.model = _env("PREMAP_MODEL_NAME", _env("LLM_MODEL", DEFAULT_MODEL))
+        self._api_key = _env("PREMAP_MODEL_API_KEY", _env("LLM_API_KEY", ""))
         self.thinking = _env("PREMAP_MODEL_THINKING", "disabled")
-        mode = (mode or _env("PREMAP_MODEL_MODE", DEFAULT_MODE)).lower()
+        mock = _env("MOCK_MODE", "")
+        default_mode = {"1": "off", "0": "live"}.get(mock, DEFAULT_MODE)
+        mode = (mode or _env("PREMAP_MODEL_MODE", default_mode)).lower()
         self.mode = mode if mode in MODES else DEFAULT_MODE
         self.cassette_dir = Path(cassette_dir or _env("PREMAP_CASSETTE_DIR", str(DEFAULT_CASSETTES)))
         self.timeout = timeout
@@ -88,8 +95,7 @@ class LLMClient:
     # ---------------------------------------------------------------- 录制键
     @staticmethod
     def cassette_key(payload: dict) -> str:
-        stable = {"model": payload["model"],
-                  "tools": sorted(t["function"]["name"] for t in payload.get("tools") or []),
+        stable = {"tools": sorted(t["function"]["name"] for t in payload.get("tools") or []),
                   "messages": [{"role": m.get("role"), "content": m.get("content") or ""} for m in payload["messages"]]}
         return hashlib.sha256(json.dumps(stable, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 

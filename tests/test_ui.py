@@ -1,7 +1,7 @@
 """界面自动化测试（Streamlit AppTest，不开浏览器）。
 
-覆盖：项目名、固定页脚免责声明、页头数字（6 个只读工具、5 种角色）、五个一键演示、
-安全透视的拦截位置、五种角色看到的内容不同、各页面能正常渲染。
+覆盖：项目名、固定页脚免责声明、页头数字（6 个只读工具、5 种角色，取自团队代码）、五个一键演示、
+安全透视的拦截位置、重名点选、五种角色看到的页面和证据不同、各页面能渲染。
 """
 
 from pathlib import Path
@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from agent.registry import ROLE_PAGES
 from ui.texts import DISCLAIMER, PROJECT_NAME, PROJECT_SUBTITLE
 
 TIMEOUT = 60
@@ -18,9 +17,10 @@ APP = str(Path(__file__).resolve().parent.parent / "app.py")
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """界面测试一律不联网：模型模式固定为回放；没录过的自动改用规则与模板。"""
+    """界面测试一律用回放模式，不联网。"""
     monkeypatch.setenv("PREMAP_MODEL_MODE", "replay")
-    monkeypatch.delenv("PREMAP_MODEL_API_KEY", raising=False)
+    for name in ("LLM_API_KEY", "PREMAP_MODEL_API_KEY", "MOCK_MODE"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def start() -> AppTest:
@@ -30,13 +30,13 @@ def start() -> AppTest:
     return at
 
 
-def markdown_text(at: AppTest) -> str:
+def text_of(at: AppTest) -> str:
     return "\n".join(m.value for m in at.markdown)
 
 
 def test_header_name_footer_and_numbers():
     at = start()
-    text = markdown_text(at)
+    text = text_of(at)
     assert PROJECT_NAME in text and PROJECT_SUBTITLE in text
     assert DISCLAIMER == "本系统输出为风险提示，不构成法律、投资或征信意见；演示数据均为脚本合成的仿真数据，不含真实企业信息。"
     assert f'<div class="pm-footer" role="contentinfo">{DISCLAIMER}</div>' in text
@@ -46,123 +46,109 @@ def test_header_name_footer_and_numbers():
 
 def test_five_demo_buttons():
     at = start()
-    labels = [b.label for b in at.sidebar.button]
-    assert labels[:5] == ["1. 正常店", "2. 高危店", "3. 恶意提问", "4. 越权请求", "5. 重名店"]
+    assert [b.label for b in at.sidebar.button][:5] == ["1. 正常店", "2. 高危店", "3. 恶意提问", "4. 越权请求", "5. 重名店"]
 
 
-@pytest.mark.parametrize("key,outcome,stage", [
-    ("normal", "report", ""), ("high", "report", ""), ("inject", "blocked", "guard"),
-    ("privilege", "blocked", "adjudicate"), ("samename", "need_choice", "")])
-def test_demo_case_runs(key, outcome, stage):
+@pytest.mark.parametrize("key,status,stage,mark", [
+    ("normal", "ok", "", ""), ("high", "ok", "", ""), ("inject", "refused", "guard", "注入在此被拦下"),
+    ("privilege", "refused", "permission", "越权在此被拦下"), ("samename", "clarify", "", "")])
+def test_demo_case_runs(key, status, stage, mark):
     at = start()
     at.sidebar.button(key=f"demo_{key}").click().run()
     assert not at.exception, [e.value for e in at.exception]
     turn = at.session_state["turn"]
-    assert turn.outcome == outcome and turn.blocked_stage == stage
-    text = markdown_text(at)
-    assert "pm-chain" in text                      # 安全透视决策链已画出
-    if stage == "guard":
-        assert "注入在此被拦下" in text
-    if stage == "adjudicate":
-        assert "越权在此被拦下" in text
-        assert at.session_state["role"] == "merchant"
+    assert turn.status == status and turn.blocked_stage == stage
+    text = text_of(at)
+    assert "pm-chain" in text
+    if mark:
+        assert mark in text
+    if status == "ok":
+        assert turn.explanation_status == "passed"                 # 回放录制里有说明，且通过校验
 
 
 def test_same_name_choice_then_report():
     at = start()
     at.sidebar.button(key="demo_samename").click().run()
-    at.button(key="pick_S003").click().run()
+    at.button(key="pick_M0215").click().run()
     turn = at.session_state["turn"]
-    assert turn.outcome == "report" and turn.report.store_id == "S003" and turn.report.level == "medium"
+    assert turn.status == "ok" and turn.report.merchant_id == "M0215" and turn.report.score == 69
 
 
-def test_report_has_five_dimensions_states_and_evidence():
+def test_report_dimensions_states_and_evidence_sources():
     at = start()
     at.sidebar.button(key="demo_high").click().run()
-    text = markdown_text(at)
+    text = text_of(at)
     for name in ("经营稳定性", "投诉信号", "司法风险", "图谱关联", "门店经营面"):
         assert name in text
-    assert '<span class="pm-total">85</span>' in text
-    assert at.session_state["turn"].report.level == "high"
-    # 每条结论都是可展开的，展开后是证据表（来源表 + 记录编号）
-    assert len(at.expander) >= 10
-    frames = [df.value for df in at.dataframe]
-    assert frames and all("证据编号" in f.columns for f in frames)
+    assert '<span class="pm-total">68</span>' in text
+    conclusions = [e for e in at.expander if e.label.startswith("结论：")]
+    assert len(conclusions) >= 8
     captions = [c.value for c in at.caption]
-    assert sum("来源表：" in c and "取证工具：" in c for c in captions) >= 10   # 每条结论都写明证据来源
-    assert any(c.startswith("查询汇总（Q-complaints-S002）") for c in captions)
+    assert sum(c.startswith("来源编号") for c in captions) == len(conclusions)     # 每条结论都写明来源
 
 
-def columns_after_high_case(role: str) -> set[str]:
+def evidence_frames(at: AppTest) -> int:
+    return sum(1 for df in at.dataframe if any("投诉编号" in c or "案号" in c or "月份" in c for c in df.value.columns))
+
+
+def test_roles_see_different_content():
+    consumer = start()
+    consumer.sidebar.button(key="demo_high").click().run()
+    assert evidence_frames(consumer) == 0                               # 消费者看不到原始记录
+    assert not any("原始数据" in e.label for e in consumer.expander)
+    consumer.sidebar.radio(key="role").set_value("analyst").run()      # 同一会话切到分析师：自动用新身份重问
+    assert consumer.session_state["turn"].role == "analyst"
+    assert evidence_frames(consumer) > 0
+    assert any("原始数据" in e.label for e in consumer.expander)
+
+
+def test_privilege_case_then_switch_to_analyst():
     at = start()
-    at.sidebar.button(key="demo_high").click().run()
-    if role != "consumer":
-        at.sidebar.radio(key="role").set_value(role).run()
-    assert not at.exception, [e.value for e in at.exception]
-    cols = set()
-    for df in at.dataframe:
-        cols |= set(df.value.columns)
-    return cols, at
+    at.sidebar.button(key="demo_privilege").click().run()
+    assert at.session_state["turn"].status == "refused"
+    at.sidebar.radio(key="role").set_value("analyst").run()
+    assert at.session_state["turn"].status == "ok"                      # 同一句话，分析师有权限
 
 
-def test_roles_see_different_evidence():
-    consumer_cols, consumer = columns_after_high_case("consumer")
-    analyst_cols, analyst = columns_after_high_case("analyst")
-    assert "内容" not in consumer_cols and "关联主体" not in consumer_cols   # 消费者看不到投诉原文、关联主体名称
-    assert "内容" in analyst_cols and "关联主体" in analyst_cols             # 分析师能看到
-    assert analyst.session_state["turn"].role == "analyst"                 # 切换角色后自动用新角色重跑
-    consumer_labels = [e.label for e in consumer.expander]
-    analyst_labels = [e.label for e in analyst.expander]
-    assert not any("规则" in label for label in consumer_labels)           # 消费者不看规则得分
-    assert any("规则" in label for label in analyst_labels)
-    assert not any("原始数据" in label for label in consumer_labels)       # 决策链原始数据只给分析师等
-    assert any("原始数据" in label for label in analyst_labels)
-
-
-def test_merchant_sees_own_store_and_suggestions():
-    at = start()
-    at.sidebar.radio(key="role").set_value("merchant").run()
-    target = [b for b in at.button if b.label == "查看本店报告"]
-    assert target
-    target[0].click().run()
-    turn = at.session_state["turn"]
-    assert turn.outcome == "report" and turn.report.store_id == "S001"
-    assert "改进建议（商户自查）" in markdown_text(at)
-    assert any("申请数据纠错" in b.label and b.disabled for b in at.button)
-
-
-def test_role_pages_mapping():
-    assert ROLE_PAGES["consumer"] == ("query", "about")
-    assert ROLE_PAGES["merchant"] == ("query", "about")
-    assert "overview" in ROLE_PAGES["regulator"] and "overview" in ROLE_PAGES["analyst"]
-    assert "admin" in ROLE_PAGES["admin"] and all("admin" not in ROLE_PAGES[r] for r in ("consumer", "analyst", "regulator", "merchant"))
-    assert len({tuple(v) for v in ROLE_PAGES.values()}) >= 4
-
-
-def page_app(page_name: str, role: str) -> AppTest:
-    """单独渲染某个页面（以指定角色）。"""
-    source = ("import streamlit as st\nfrom ui import pages\nfrom ui.state import init_state\n"
-              f"init_state()\nst.session_state['role'] = {role!r}\npages.{page_name}()\n")
-    at = AppTest.from_string(source, default_timeout=TIMEOUT)
+def page_app(page_name: str, role: str, **state) -> AppTest:
+    lines = ["import streamlit as st", "from ui import pages", "from ui.state import init_state", "init_state()",
+             f"st.session_state['role'] = {role!r}"]
+    lines += [f"st.session_state[{k!r}] = {v!r}" for k, v in state.items()]
+    lines.append(f"pages.{page_name}()")
+    at = AppTest.from_string("\n".join(lines) + "\n", default_timeout=TIMEOUT)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     return at
 
 
 @pytest.mark.parametrize("page_name,role,needle", [
-    ("page_overview", "regulator", "辖区总览"),
-    ("page_admin", "admin", "6 个只读工具"),
-    ("page_eval", "analyst", "评测报告"),
-    ("page_about", "consumer", "模型提议，代码裁决"),
-])
-def test_other_pages_render(page_name, role, needle):
+    ("page_overview", "regulator", "辖区总览"), ("page_audit", "admin", "审计日志"),
+    ("page_config", "admin", "6 个只读工具"), ("page_eval", "analyst", "评测报告"),
+    ("page_about", "consumer", "设计原则"), ("page_self", "merchant", "本店自查")])
+def test_pages_render(page_name, role, needle):
     at = page_app(page_name, role)
-    blob = "\n".join([m.value for m in at.markdown] + [h.value for h in at.subheader])
-    assert needle in blob
+    assert needle in "\n".join([m.value for m in at.markdown] + [h.value for h in at.subheader])
 
 
-def test_admin_page_lists_six_tools_and_five_role_matrix():
-    at = page_app("page_admin", "admin")
-    tools_table, matrix = at.dataframe[0].value, at.dataframe[1].value
-    assert len(tools_table) == 6 and set(tools_table["只读"]) == {"是"}
-    assert len(matrix) == 5
+def test_pages_refuse_roles_without_permission():
+    at = page_app("page_overview", "consumer")
+    assert any("权限不足" in e.value for e in at.error)
+    at = page_app("page_config", "regulator")
+    assert any("权限不足" in e.value for e in at.error)
+
+
+def test_merchant_self_view():
+    at = page_app("page_self", "merchant", own_merchant="M0131")
+    at.button[0].click().run()
+    turn = at.session_state["turn"]
+    assert turn.source == "ui_view" and turn.report.merchant_id == "M0131" and turn.report.score == 11
+    assert "改进建议（商户自查）" in text_of(at)
+    assert any("申请数据纠错" in b.label and b.disabled for b in at.button)
+
+
+def test_overview_export_only_for_export_roles():
+    analyst = page_app("page_overview", "analyst")
+    assert len(analyst.get("download_button")) == 1
+    admin = page_app("page_overview", "admin")
+    assert len(admin.get("download_button")) == 1
+    assert len(analyst.dataframe[0].value) > 0

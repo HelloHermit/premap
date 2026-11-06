@@ -6,7 +6,7 @@ import html
 
 import streamlit as st
 
-from agent.registry import ROLES, TOOLS
+from adapters.registry import ROLES, TOOL_WHITELIST
 
 from .texts import DISCLAIMER, PROJECT_NAME, PROJECT_SUBTITLE
 
@@ -78,8 +78,8 @@ def inject_css() -> None:
 
 
 def header(role_name: str, mode_label: str, data_label: str) -> None:
-    facts = [("只读工具", f"{len(TOOLS)} 个"), ("角色", f"{len(ROLES)} 种"), ("当前角色", role_name),
-             ("模型", mode_label), ("数据", data_label)]
+    facts = [("只读工具", f"{len(TOOL_WHITELIST)} 个"), ("角色", f"{len(ROLES)} 种"), ("当前角色", role_name),
+             ("模型说明", mode_label), ("数据", data_label)]
     chips = "".join(f'<span class="pm-fact">{html.escape(k)} <b>{html.escape(v)}</b></span>' for k, v in facts)
     st.markdown(f'<div class="pm-header"><h1>{PROJECT_NAME}</h1><span class="pm-sub">{PROJECT_SUBTITLE}</span></div>'
                 f'<div class="pm-facts">{chips}</div>', unsafe_allow_html=True)

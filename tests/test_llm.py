@@ -1,65 +1,66 @@
-"""模型客户端：录制、回放（不联网）、回放没命中时流水线改用规则继续；密钥不进录制文件。"""
+"""模型客户端：录制、断网回放、没命中时报“不可用”；认团队的环境变量写法；密钥不进录制文件。"""
 
 import json
+import os
 
 import pytest
 
-from adapters.data_source import load_standin
 from agent import llm as llm_module
 from agent.llm import LLMClient, ModelUnavailable
-from agent.pipeline import Agent
-from demo.cases import CASE_BY_KEY
-from standin.engine import StandinEngine
 
-FAKE_RESPONSE = {"choices": [{"message": {"content": "", "tool_calls": [
-    {"id": "c1", "type": "function", "function": {"name": "search_merchant", "arguments": "{\"name\": \"栖木瑜伽（云杉路店）\"}"}}]}}],
-    "model": "fake-model", "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
-
+FAKE_RESPONSE = {"choices": [{"message": {"content": "光影美容（龙华店）总分 11 分，低危。"}}],
+                 "model": "fake-model", "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
 SECRET = "sk-test-secret-should-never-be-saved"
+ENV_NAMES = ("PREMAP_MODEL_API_KEY", "PREMAP_MODEL_NAME", "PREMAP_MODEL_BASE_URL", "PREMAP_MODEL_MODE",
+             "LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL", "MOCK_MODE")
 
 
-@pytest.fixture
-def env(monkeypatch, tmp_path):
-    monkeypatch.setenv("PREMAP_MODEL_API_KEY", SECRET)
-    monkeypatch.setenv("PREMAP_MODEL_NAME", "fake-model")
-    return tmp_path
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for name in ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
 
 
 def messages():
-    return [{"role": "system", "content": "s"}, {"role": "user", "content": "栖木瑜伽（云杉路店）靠谱吗"}]
+    return [{"role": "system", "content": "s"}, {"role": "user", "content": "报告摘要"}]
 
 
-def test_record_then_replay_offline(env, monkeypatch):
+def test_record_then_replay_offline(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_API_KEY", SECRET)
     calls = []
     monkeypatch.setattr(LLMClient, "_post", lambda self, payload: calls.append(payload) or FAKE_RESPONSE)
-    recorder = LLMClient(mode="record", cassette_dir=env)
-    first = recorder.chat(messages())
-    assert first["source"] == "live" and first["tool_calls"][0]["name"] == "search_merchant"
-    files = list(env.glob("*.json"))
-    assert len(files) == 1
-    saved = files[0].read_text(encoding="utf-8")
+    first = LLMClient(mode="record", cassette_dir=tmp_path).chat(messages())
+    assert first["source"] == "live" and "11 分" in first["content"]
+    saved = next(tmp_path.glob("*.json")).read_text(encoding="utf-8")
     assert SECRET not in saved and "Authorization" not in saved
 
     def offline(self, payload):
         raise AssertionError("回放模式不应联网")
     monkeypatch.setattr(LLMClient, "_post", offline)
-    again = LLMClient(mode="replay", cassette_dir=env).chat(messages())
-    assert again["source"] == "cassette" and again["tool_calls"] == first["tool_calls"]
-    # 录过的不重录
-    LLMClient(mode="record", cassette_dir=env).chat(messages())
+    again = LLMClient(mode="replay", cassette_dir=tmp_path).chat(messages())
+    assert again["source"] == "cassette" and again["content"] == first["content"]
+    LLMClient(mode="record", cassette_dir=tmp_path).chat(messages())        # 录过的不重录
     assert len(calls) == 1
 
 
-def test_replay_miss_and_off(env):
+def test_replay_key_does_not_depend_on_model_name(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_API_KEY", SECRET)
+    monkeypatch.setattr(LLMClient, "_post", lambda self, payload: FAKE_RESPONSE)
+    monkeypatch.setenv("LLM_MODEL", "deepseek-flash")
+    LLMClient(mode="record", cassette_dir=tmp_path).chat(messages())
+    monkeypatch.setenv("LLM_MODEL", "deepseek-chat")                         # 队友照团队示例写模型名
+    assert LLMClient(mode="replay", cassette_dir=tmp_path).chat(messages())["source"] == "cassette"
+
+
+def test_replay_miss_and_off(tmp_path):
     with pytest.raises(ModelUnavailable) as miss:
-        LLMClient(mode="replay", cassette_dir=env).chat(messages())
+        LLMClient(mode="replay", cassette_dir=tmp_path).chat(messages())
     assert miss.value.code == "cassette_miss"
     with pytest.raises(ModelUnavailable):
-        LLMClient(mode="off", cassette_dir=env).chat(messages())
+        LLMClient(mode="off", cassette_dir=tmp_path).chat(messages())
 
 
-def test_live_without_key(monkeypatch, tmp_path):
-    monkeypatch.delenv("PREMAP_MODEL_API_KEY", raising=False)
+def test_live_without_key(tmp_path):
     client = LLMClient(mode="live", cassette_dir=tmp_path)
     assert not client.key_configured
     with pytest.raises(ModelUnavailable) as error:
@@ -67,26 +68,30 @@ def test_live_without_key(monkeypatch, tmp_path):
     assert error.value.code == "no_key"
 
 
-def test_status_never_contains_key(env):
-    status = LLMClient(mode="live", cassette_dir=env).status()
+def test_team_env_names(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_MODEL", "deepseek-chat")
+    monkeypatch.setenv("LLM_API_KEY", SECRET)
+    client = LLMClient()
+    assert client.base_url == "https://api.deepseek.com/v1" and client.model == "deepseek-chat" and client.key_configured
+    assert client.mode == "replay"                                           # 默认回放
+    monkeypatch.setenv("MOCK_MODE", "1")
+    assert LLMClient().mode == "off"                                         # 团队约定：MOCK_MODE=1 不调用模型
+    monkeypatch.setenv("PREMAP_MODEL_MODE", "replay")
+    assert LLMClient().mode == "replay"                                      # 界面专用设置优先
+
+
+def test_status_never_contains_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_API_KEY", SECRET)
+    status = LLMClient(mode="live", cassette_dir=tmp_path).status()
     assert SECRET not in json.dumps(status, ensure_ascii=False) and status["key_configured"] is True
-
-
-def test_pipeline_falls_back_to_rules_when_replay_misses(tmp_path):
-    agent = Agent(load_standin(), StandinEngine(), LLMClient(mode="replay", cassette_dir=tmp_path))
-    case = CASE_BY_KEY["normal"]
-    turn = agent.run(case.query, case.role)
-    assert turn.outcome == "report" and turn.report.level == "low"
-    assert any("改用规则" in n for n in turn.model_notes)
-    assert turn.stage_status("propose") == "warned"
 
 
 def test_dotenv_does_not_override(monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
-    env_file.write_text("PREMAP_MODEL_NAME=from-file\nPREMAP_TEST_ONLY=1\n", encoding="utf-8")
-    monkeypatch.setenv("PREMAP_MODEL_NAME", "from-env")
+    env_file.write_text("LLM_MODEL=from-file\nPREMAP_TEST_ONLY=1\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_MODEL", "from-env")
     monkeypatch.delenv("PREMAP_TEST_ONLY", raising=False)
     llm_module.load_dotenv(env_file)
-    import os
-    assert os.environ["PREMAP_MODEL_NAME"] == "from-env" and os.environ["PREMAP_TEST_ONLY"] == "1"
+    assert os.environ["LLM_MODEL"] == "from-env" and os.environ["PREMAP_TEST_ONLY"] == "1"
     monkeypatch.delenv("PREMAP_TEST_ONLY", raising=False)

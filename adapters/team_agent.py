@@ -238,7 +238,8 @@ def build_trace(rec: Recorder, result: dict, role: str) -> list[TraceStep]:
     logs = rec.named("audit.log")
     if logs:
         args = logs[-1]["args"]
-        steps.append(TraceStep("audit", f"已写入审计日志（决策 {args[6]}，状态 {args[7]}）——拒绝也留痕", STEP_PASS,
+        suffix = "——被拒绝的请求也留痕" if args[7] == "refused" else ""
+        steps.append(TraceStep("audit", f"已写入审计日志（决策 {args[6]}，状态 {args[7]}）{suffix}", STEP_PASS,
                                {"意图": args[2], "调用的工具": args[3]}))
     return steps
 
