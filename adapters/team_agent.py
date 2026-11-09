@@ -20,7 +20,7 @@ from src.permissions import User
 from .contracts import (AVAIL_FULL, AVAIL_NONE, AVAIL_PARTIAL, STATE_ABNORMAL, STATE_NORMAL, STATE_UNAVAILABLE, STEP_BLOCKED, STEP_PASS, STEP_WAITING,
                         STEP_WARNED, Candidate, DimensionView, Report, TraceStep, TurnResult)
 from .evidence import evidence_items, tool_label
-from .registry import DIM_KEY_BY_NAME, DIM_SOURCES, LEVEL_RULE_TEXT, LEVEL_UI, ROLE_NAMES
+from .registry import DIM_KEY_BY_NAME, DIM_SOURCES, DIMENSIONS, LEVEL_RULE_TEXT, LEVEL_UI, ROLE_NAMES
 
 USER_ID = "U001"                     # 演示用户编号（与团队评测脚本一致）
 ABNORMAL_RATIO = 0.4                 # 界面侧规则：维度得分 ≥ 满分 40% 记为“异常”（待张萌确认，见需要队友配合）
@@ -209,9 +209,12 @@ def build_trace(rec: Recorder, result: dict, role: str) -> list[TraceStep]:
         detail = {c["fn"]: c["result"].get("source_id") or c["result"].get("error") for c in tool_calls}
         steps.append(TraceStep("evidence", f"代码按固定顺序调用 {len(tool_calls)} 个只读工具：{'、'.join(parts)}；另读门店租约",
                                STEP_WARNED if failed else STEP_PASS, detail))
+        failed_names = {c["fn"] for c in failed}
         for c in failed:
             why = "演示：手动设为不可用" if c.get("injected") else c["result"].get("error", "")
-            steps.append(TraceStep("evidence", f"{tool_label(c['fn'])}取不到数据（{why}）→ 相关维度记为“数据不可得”", STEP_WARNED))
+            affected = [f"{name}{'不可得' if all(s in failed_names for s in DIM_SOURCES[key]) else '部分可得'}"
+                        for key, name in DIMENSIONS if c["fn"] in DIM_SOURCES[key]]
+            steps.append(TraceStep("evidence", f"{tool_label(c['fn'])}取不到数据（{why}）→ " + "、".join(affected), STEP_WARNED))
 
     # 7 评分
     for call in rec.named("score_risk"):

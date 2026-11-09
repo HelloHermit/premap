@@ -16,7 +16,7 @@ from adapters.evidence import table_of, tool_label
 from adapters.registry import LEVEL_RULE_TEXT, TABLE_NAMES, can_see_full_profile, role_perms
 
 from .state import go_backtrack
-from .style import sim_tag
+from .style import md_table, sim_tag
 from .texts import AVAIL_STYLE, LEVEL_STYLE, STATE_STYLE, STORE_CHECKLIST, STORE_CHECKLIST_HEADER
 
 FACT_KEYS = {"business_lookup": "business", "risk_signals": "signals", "complaint_search": "complaints",
@@ -138,7 +138,7 @@ def _role_extras(report: Report, role: str) -> None:
 
 def _store_checklist() -> None:
     with st.expander("到店核验指引：线上数据看不到店里的情况，办卡前请自己看这 8 件事", icon=":material/checklist:"):
-        st.dataframe([dict(zip(STORE_CHECKLIST_HEADER, row)) for row in STORE_CHECKLIST], hide_index=True, width="stretch")
+        st.markdown(md_table(STORE_CHECKLIST_HEADER, STORE_CHECKLIST))
         st.caption("来自项目设计文档的《门店核验指引》；措辞待时亦菲合规定稿。")
 
 

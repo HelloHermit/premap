@@ -101,3 +101,11 @@ MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|>~<])")
 def md_escape(text: str) -> str:
     """按纯文本显示：转义 Markdown 符号，链接、标题等都不会生效。"""
     return MD_SPECIAL.sub(r"\\\1", text or "")
+
+
+def md_table(header, rows) -> str:
+    """静态说明表用 Markdown 表格：窄栏里也会自动换行（st.dataframe 会把长文字截断）。只给界面自己的文案用。"""
+    cell = lambda v: str(v).replace("|", "｜").replace("\n", " ")  # noqa: E731
+    lines = ["| " + " | ".join(cell(h) for h in header) + " |", "|" + "---|" * len(header)]
+    lines += ["| " + " | ".join(cell(v) for v in row) + " |" for row in rows]
+    return "\n".join(lines)

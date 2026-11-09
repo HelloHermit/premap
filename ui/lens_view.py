@@ -44,12 +44,14 @@ def core_summary(turn: TurnResult) -> list[str]:
     r = turn.report
     tools_ok = [k for k in ("business", "signals", "complaints", "judicial", "graph") if (r.facts.get(k) or {}).get("ok")]
     missing = [d.name for d in r.dimensions if d.state == "unavailable"]
+    partial = [d.name for d in r.dimensions if d.availability == "partial"]
     gen = "团队模板拼接"
     if turn.explanation_status == "passed":
         gen += " + 模型说明（校验通过）"
     elif turn.explanation_status in ("corrected", "missing"):
         gen += "（模型说明未显示）"
-    return [f"**取证**：{len(tools_ok)} 个只读工具取到数据" + (f"；{'、'.join(missing)}数据不可得" if missing else ""),
+    return [f"**取证**：{len(tools_ok)} 个只读工具取到数据" + (f"；{'、'.join(missing)}数据不可得" if missing else "")
+            + (f"；{'、'.join(partial)}部分可得" if partial else ""),
             f"**评分**：团队评分引擎算出总分 {r.score} → {LEVEL_UI[r.level][1]}",
             f"**生成**：{gen}"]
 
@@ -67,7 +69,7 @@ def render_lens(turn: TurnResult | None, role: str) -> None:
     if turn.status == "clarify":
         st.info("实体消歧命中多家同名门店：团队 Agent 暂停并请用户确认，不替用户猜。", icon=":material/pause_circle:")
     if turn.fault:
-        st.warning("演示：已把一个取证工具设为不可用，看对应维度如何显示“数据不可得”。", icon=":material/construction:")
+        st.warning("演示：已把一个取证工具设为不可用，看用到它的维度变成“部分可得”或“数据不可得”。", icon=":material/construction:")
     if turn.source == "ui_view":
         st.caption("本页由界面按团队权限组合团队函数实现（团队 Agent 暂不支持商户自查）。")
     lines = core_summary(turn)

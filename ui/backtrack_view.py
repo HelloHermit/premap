@@ -15,7 +15,7 @@ from adapters.contracts import Backtrack
 from adapters.registry import ROLE_NAMES, TABLE_NAMES
 from adapters.views import RIGHTS_QUERY
 
-from .style import md_escape, sim_tag
+from .style import md_escape, md_table, sim_tag
 from .texts import CONSUMER_EVIDENCE, DISCLAIMER, LEVEL_STYLE, RIGHTS_GUIDE
 
 CLOSED = {"注销": "主体已经注销", "吊销": "营业执照已被吊销"}
@@ -83,8 +83,7 @@ def render_backtrack(result: Backtrack) -> None:
     st.markdown("\n".join(f"- {md_escape(x)}" for x in CONSUMER_EVIDENCE))
 
     st.markdown("**维权需要的证明去哪儿找**")
-    st.dataframe([{"层": layer, "去哪儿找": where, "找什么": what} for layer, where, what in RIGHTS_GUIDE],
-                 hide_index=True, width="stretch")
+    st.markdown(md_table(("层", "去哪儿找", "找什么"), RIGHTS_GUIDE))
     st.download_button("下载证据清单（Markdown）", data=backtrack_markdown(result).encode("utf-8"),
                        file_name=f"证据清单_{report.merchant_id}_仿真数据.md", mime="text/markdown", icon=":material/download:")
     st.caption("本次调取已写入团队审计日志（意图 rights_backtrack）。对具体商户，本系统只写事实和“非正常关停”，不下定性结论。")
