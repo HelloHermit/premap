@@ -45,3 +45,11 @@ def test_ordinary_phrases_are_not_level_claims():
     assert mentioned_levels("拉高风险分的主要是投诉信号，等级为低危。") == {"low"}
     assert mentioned_levels("签书面合同可以降低风险。其中风险最大的是投诉。") == set()
     assert mentioned_levels("等级为中危，主要是投诉。") == {"medium"}
+
+
+
+def test_no_closure_type_labels_for_a_specific_store():
+    """调研红线 4：对具体商户一律写“非正常关停”，模型说明不许下“职业闭店”“圈钱”这类定性。"""
+    for text in ("这家店疑似职业闭店，总分 85，高危。", "它在圈钱，总分 85，高危。"):
+        ok, problems = check(text, EVIDENCE, "high")
+        assert not ok and any("定性" in p for p in problems)

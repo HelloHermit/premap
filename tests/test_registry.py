@@ -31,11 +31,14 @@ def test_level_thresholds_from_team_config():
 
 
 def test_pages_follow_team_permissions():
-    assert registry.pages_for("consumer") == ["query", "about"]
+    assert registry.pages_for("consumer") == ["query", "backtrack", "about"]
     assert registry.pages_for("merchant") == ["self", "about"]
-    assert registry.pages_for("analyst") == ["query", "overview", "eval", "about"]
+    assert registry.pages_for("analyst") == ["query", "backtrack", "overview", "eval", "about"]
     assert registry.pages_for("regulator") == ["query", "overview", "audit", "eval", "about"]
-    assert registry.pages_for("admin") == ["query", "overview", "audit", "config", "eval", "about"]
+    assert registry.pages_for("admin") == ["query", "backtrack", "overview", "audit", "config", "eval", "about"]
+    # 证据回溯跟着团队的 rights.generate 走：有这项权限的角色才看得到
+    assert [r for r in registry.ROLES if "backtrack" in registry.pages_for(r)] == \
+        [r for r in registry.ROLES if "rights.generate" in permissions.ROLE_PERMS[r]]
     assert {perm for _, _, perm in registry.PAGES if perm} <= set().union(*permissions.ROLE_PERMS.values())
 
 
@@ -45,3 +48,10 @@ def test_full_profile_roles():
 
 def test_seven_tables():
     assert len(registry.TABLES) == 7
+
+
+
+def test_evidence_layers_cover_all_evidence_sources():
+    tools_in_layers = [t for _, _, ts in registry.EVIDENCE_LAYERS for t in ts]
+    assert [layer for layer, _, _ in registry.EVIDENCE_LAYERS] == ["主体层", "司法层", "门店层", "关联层"]
+    assert sorted(tools_in_layers) == sorted({s for ss in registry.DIM_SOURCES.values() for s in ss})

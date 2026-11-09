@@ -3,7 +3,7 @@
 这就是“模型提议，代码裁决”在本项目里的落点：模型只提议一段文字；能不能给用户看，由代码决定——
 1. 团队的 verify_numbers：关键数字必须能在工具结果里找到；
 2. 界面补充的检查（agent/factcheck.py）：每个数字都要有出处、等级用词与评分一致、不许定性或保证；
-3. 维度状态说法：说某维度“异常”“数据不可得”，必须与报告一致。
+3. 维度状态说法：说某维度“异常”“数据不可得”，必须与报告一致（部分可得的维度可以说“部分数据取不到”）。
 任何一项不过，就不显示模型的话，只显示团队 Agent 的模板回答。被拦截的请求根本不会调用模型。
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 
-from adapters.contracts import STATE_UNAVAILABLE, STEP_PASS, STEP_WARNED, Report, TraceStep, TurnResult
+from adapters.contracts import AVAIL_PARTIAL, STATE_UNAVAILABLE, STEP_PASS, STEP_WARNED, Report, TraceStep, TurnResult
 from adapters.registry import LEVEL_RULE_TEXT, LEVEL_UI, ROLE_NAMES
 from src.guardrails import verify_numbers
 
@@ -28,6 +28,8 @@ def build_view(report: Report, role: str, query: str, team_answer: str) -> dict:
     for d in report.dimensions:
         item = {"名称": d.name, "满分": d.max_points, "状态": STATE_NAMES[d.state]}
         item["得分"] = "数据不可得" if d.state == STATE_UNAVAILABLE else d.score
+        if d.availability == AVAIL_PARTIAL:   # 只在部分可得时多给一行，正常情况下模型看到的内容不变（录制照常回放）
+            item["可得性"] = f"部分可得（{d.unavailable_reason}，只按取到的数据计分）"
         item["评分引擎列出的证据"] = [e.text for e in d.evidence]
         dims.append(item)
     view = {"用户问题": query, "读者": ROLE_NAMES.get(role, role), "商户": f"{report.name}（{report.district}，仿真数据）",
@@ -53,7 +55,8 @@ NEGATED_UNAVAILABLE = re.compile(NEGATIONS + r"[^，。；]{0,12}(缺失|不可�
 def state_claim_problems(text: str, report: Report) -> list[str]:
     """说某维度“异常”“数据不可得”，必须与报告里的状态一致（模型最容易在这里编）。"""
     states = {d.name: d.state for d in report.dimensions}
-    any_missing = any(s == STATE_UNAVAILABLE for s in states.values())
+    partial = {d.name for d in report.dimensions if d.availability == AVAIL_PARTIAL}
+    any_missing = any(s == STATE_UNAVAILABLE for s in states.values()) or bool(partial)
     problems = []
     for clause in CLAUSE_SPLIT.split(text or ""):
         named = [n for n in states if n in clause]
@@ -72,7 +75,7 @@ def state_claim_problems(text: str, report: Report) -> list[str]:
             if not named and not any_missing:
                 problems.append("提到数据不可得，实际五个维度都有数据")
             for n in named:
-                if states[n] != STATE_UNAVAILABLE:
+                if states[n] != STATE_UNAVAILABLE and not (n in partial and "部分" in clause):
                     problems.append(f"说“{n}”数据不可得，实际是{STATE_NAMES[states[n]]}")
     return list(dict.fromkeys(problems))
 

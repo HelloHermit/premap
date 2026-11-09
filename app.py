@@ -31,9 +31,10 @@ role = st.session_state["role"]
 pages = pages_for_role(role)
 current = st.navigation(list(pages.values()), position="top")
 header(ROLE_NAMES[role], MODE_LABELS[st.session_state["model_mode"]].split("（")[0], f"团队仿真数据 {len(store.merchants())} 家")
-if st.session_state.get("goto_query"):
-    st.session_state["goto_query"] = False
-    if current.url_path != "query" and "query" in pages:
-        st.switch_page(pages["query"])
+for flag, target in (("goto_query", "query"), ("goto_backtrack", "backtrack")):
+    if st.session_state.get(flag):
+        st.session_state[flag] = False
+        if current.url_path != target and target in pages:
+            st.switch_page(pages[target])
 current.run()
 footer()

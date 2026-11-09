@@ -152,3 +152,70 @@ def test_overview_export_only_for_export_roles():
     admin = page_app("page_overview", "admin")
     assert len(admin.get("download_button")) == 1
     assert len(analyst.dataframe[0].value) > 0
+
+
+# ---------------------------------------------------------------------- 按设计文档补的：证据回溯、到店核验、可得性、申诉 / 监察入口
+def test_report_links_to_backtrack_and_shows_store_checklist():
+    at = start()
+    at.sidebar.button(key="demo_high").click().run()
+    assert any(e.label.startswith("到店核验指引") for e in at.expander)          # 消费者报告里的 8 项到店核验
+    at.button(key="to_backtrack_M0134").click().run()                             # 报告末尾“去证据回溯”
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.session_state["backtrack_mid"] == "M0134"
+    assert "证据回溯" in [h.value for h in at.subheader]                          # 已跳到证据回溯页
+    at.checkbox[0].check().run()
+    next(b for b in at.button if b.label == "调出证据链").click().run()
+    result = at.session_state["backtrack"]
+    assert result.ok and result.merchant_id == "M0134"
+    text = text_of(at)
+    assert "商户侧证据链" in text and "维权需要的证明去哪儿找" in text and "职业闭店" not in text
+    assert len(at.get("download_button")) == 1
+
+
+def test_backtrack_page_for_consumer_lists_card_store_and_needs_confirmation():
+    at = page_app("page_backtrack", "consumer", related=["M0131"])
+    assert at.selectbox[0].options == ["M0026 轻食摄影（龙华店）（储值卡表里本人有卡）", "M0131 光影美容（龙华店）"]
+    assert next(b for b in at.button if b.label == "调出证据链").disabled          # 没勾二次确认，按钮不能点
+    at.checkbox[0].check().run()
+    next(b for b in at.button if b.label == "调出证据链").click().run()
+    result = at.session_state["backtrack"]
+    assert result.ok and [c["card_id"] for c in result.cards] == ["PC-001-2485"]
+    assert any("吊销" in m.value for m in at.warning)
+
+
+def test_backtrack_refused_for_regulator():
+    at = page_app("page_backtrack", "regulator")
+    at.checkbox[0].check().run()
+    next(b for b in at.button if b.label == "调出证据链").click().run()
+    assert any("rights.generate" in e.value for e in at.error)
+
+
+def test_partial_availability_is_shown():
+    at = start()
+    at.sidebar.selectbox(key="fault").set_value("risk_signals").run()
+    at.sidebar.button(key="demo_high").click().run()
+    text = text_of(at)
+    assert '<span class="pm-partial">部分可得</span>' in text
+    assert any("部分可得" in m.value for m in at.info)
+
+
+def test_entrances_from_design_doc():
+    merchant = page_app("page_self", "merchant", own_merchant="M0131")
+    merchant.button[0].click().run()
+    assert "商家申诉入口（预留）" in text_of(merchant)
+    regulator = page_app("page_overview", "regulator")
+    assert any("监察检查入口" in m.value for m in regulator.info)
+    about = page_app("page_about", "consumer")
+    assert "设计文档对照" in text_of(about)
+
+
+def test_page_jump_keeps_role_and_related():
+    """回归：新版 Streamlit 在 st.switch_page 换页时默认清掉控件的值，角色曾退回“消费者”（辖区总览打开某家店、去证据回溯都会中招）。"""
+    at = start()
+    at.sidebar.button(key="demo_high").click().run()
+    at.sidebar.radio(key="role").set_value("analyst").run()
+    at.button(key="to_backtrack_M0134").click().run()
+    assert at.session_state["role"] == "analyst" and "证据回溯" in [h.value for h in at.subheader]
+    assert at.session_state["backtrack_mid"] == "M0134"
+    at.sidebar.radio(key="role").set_value("consumer").run()
+    assert at.session_state["related"] == ["M0134"]                    # 切走再切回来，储值关系还在

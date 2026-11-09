@@ -99,6 +99,22 @@ def test_fault_injection_marks_dimension_unavailable():
     assert normal.report.dimension("graph_risk").state != "unavailable"
 
 
+def test_partial_availability_when_one_of_two_sources_fails():
+    """设计文档的三态：可得 / 部分可得 / 不可得。经营信号取不到时，用到它的两个维度只是“部分可得”，按取到的数据计分。"""
+    t = run("帮我看看力健餐饮（福田店）的风险", "analyst", [], fault="risk_signals")
+    for key in ("business_stability", "store_health"):
+        d = t.report.dimension(key)
+        assert d.availability == "partial" and d.missing_sources == ["risk_signals"] and d.score is not None
+        assert d.state in ("normal", "abnormal")
+    assert t.report.dimension("judicial_risk").availability == "full"
+    assert sum("部分可得" in n and "尚未实现" in n for n in t.report.notes) == 2
+    full = run("帮我看看力健餐饮（福田店）的风险", "analyst", [])
+    assert {d.availability for d in full.report.dimensions} == {"full"}
+    assert t.report.score < full.report.score                                   # 少了数据，分数偏低——报告里写明了
+    none = run("帮我看看力健餐饮（福田店）的风险", "analyst", [], fault="legal_check")
+    assert none.report.dimension("judicial_risk").availability == "none"
+
+
 def test_every_evidence_line_has_a_source():
     for mid_query, related in (("力健餐饮（福田店）", ["M0134"]), ("光影美容（龙华店）", ["M0131"])):
         t = run(f"帮我看看{mid_query}的风险", "consumer", related)

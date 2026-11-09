@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import html
-import re
 
 import streamlit as st
 
@@ -15,19 +14,13 @@ from demo.cases import CASE_BY_KEY
 from src import store
 from src.permissions import PermissionDenied
 
+from .backtrack_view import render_backtrack
 from .lens_view import render_lens
 from .report_view import render_report
-from .state import choose, merchant_options, open_merchant, own_report, run_query
-from .style import sim_tag
-from .texts import LEVEL_STYLE, NEXT_STEPS, PROJECT_FULL_NAME, STATUS_BADGE
-
-MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|>~<])")
-
-
-def md_escape(text: str) -> str:
-    """回答按纯文本显示：转义 Markdown 符号，链接、标题等都不会生效。"""
-    return MD_SPECIAL.sub(r"\\\1", text or "")
-
+from .state import (backtrack_options, choose, clear_backtrack, merchant_options, open_merchant, own_report, run_backtrack,
+                    run_query)
+from .style import md_escape, sim_tag
+from .texts import (BACKTRACK_CONFIRM, BACKTRACK_CONFIRM_OTHER, LEVEL_STYLE, NEXT_STEPS, PROJECT_FULL_NAME, STATUS_BADGE)
 
 # ---------------------------------------------------------------------- 回答与候选
 def _render_reply(turn: TurnResult) -> None:
@@ -68,6 +61,8 @@ def _render_candidates(turn: TurnResult) -> None:
             if c.merchant_id in related:
                 st.caption("✔ 本人与这家有储值关系")
             st.button("就是这家", key=f"pick_{c.merchant_id}", on_click=choose, args=(c.merchant_id,), type="primary")
+    st.caption("怎么认准是哪一家：对一对地址和编号。按设计还会列出商圈、楼层、门牌、隔壁是什么店让你核对，对不上再请你上传门头照"
+               "（带上隔壁招牌或门牌、保留拍摄时间）——仿真数据里没有这些字段，这是下一步。")
 
 
 def _render_turn(turn: TurnResult | None, role: str) -> None:
@@ -140,6 +135,35 @@ def page_self() -> None:
         render_lens(turn, role)
 
 
+# ---------------------------------------------------------------------- 证据回溯（消费者、分析师、管理员：团队权限 rights.generate）
+def page_backtrack() -> None:
+    role = st.session_state["role"]
+    st.subheader("证据回溯")
+    st.caption("办过卡的店如果非正常关停（突然闭店、退不了款），在这里调出这家店完整的商户侧证据链，并告诉你维权需要的证明去哪儿找。"
+               "需要团队权限 rights.generate；团队配置里它是敏感操作（SENSITIVE_PERMS）——要二次确认，每次调取都写审计。")
+    options = backtrack_options()
+    if not options:
+        st.info("没有可以回溯的商户：消费者只能回溯与本人有储值关系的店（在左侧添加）。", icon=":material/info:")
+        return
+    if st.session_state.get("backtrack_mid") not in options:
+        st.session_state["backtrack_mid"] = next(iter(options))
+    st.selectbox("要回溯的商户", list(options), key="backtrack_mid", format_func=options.get, on_change=clear_backtrack)
+    if role == "consumer":
+        st.caption("可选的是与你有储值关系的店：左侧指定的，加上团队储值卡表里你真有卡的店。")
+    st.checkbox(BACKTRACK_CONFIRM.get(role, BACKTRACK_CONFIRM_OTHER), key="backtrack_confirm")
+    st.button("调出证据链", type="primary", on_click=run_backtrack, icon=":material/manage_search:",
+              disabled=not st.session_state.get("backtrack_confirm"))
+    result = st.session_state.get("backtrack")
+    if result is None or result.merchant_id != st.session_state.get("backtrack_mid"):
+        return
+    if not result.ok:
+        st.error(result.reason)
+        if result.reason.startswith("权限不足"):
+            st.caption("被拒绝的请求也写进了团队审计日志。")
+        return
+    render_backtrack(result)
+
+
 # ---------------------------------------------------------------------- 辖区总览（分析师、监管、管理员）
 def page_overview() -> None:
     role = st.session_state["role"]
@@ -150,6 +174,8 @@ def page_overview() -> None:
         st.error(f"权限不足：{error}")
         return
     st.caption(f"深圳（仿真）· 团队仿真数据 {len(rows)} 家 · 批量评分只用团队评分引擎，不调用大模型 · 需要 risk.aggregate 权限")
+    if role == "regulator":
+        st.info("监察检查入口：辖区总览（批量评分、按区和等级筛选）、审计日志（每次查询和拒绝都留痕）、导出。", icon=":material/policy:")
     counts = {lv: sum(1 for r in rows if r["等级"] == lv) for lv in ("高危", "中危", "低危")}
     cols = st.columns(4)
     cols[0].metric("商户", len(rows))
@@ -257,21 +283,34 @@ def page_about() -> None:
         hide_index=True, width="stretch")
     st.markdown(f"**五个维度**（满分合计 {sum(DIM_MAX.values())}）　等级线：{LEVEL_RULE_TEXT}")
     st.dataframe([{"维度": n, "满分": DIM_MAX[k]} for k, n in DIMENSIONS], hide_index=True)
-    st.markdown("**维度三种状态**（界面按引擎输出推导，待评分表确认）：正常 · 异常（得分达到满分的 40%）· 数据不可得（取证工具取不到数据）。")
+    st.markdown("**维度三种状态**（界面按引擎输出推导，待评分表确认）：正常 · 异常（得分达到满分的 40%）· 数据不可得（这一维的取证来源一个都没取到）。"
+                "另标可得性：可得（来源全取到）· 部分可得（取到一部分，按取到的计分）· 不可得。")
     st.markdown(f"**{len(TOOL_WHITELIST)} 个只读工具**：" + "、".join(f"{TOOL_INFO[t][0]}（{t}）" for t in TOOL_WHITELIST))
     st.markdown(f"**{len(ROLES)} 种角色**：" + "；".join(f"{ROLE_NAMES[r]}（{r}）：{ROLE_DESC[r]}" for r in ROLES))
     st.markdown("**各页面由哪条权限放行**：" + "；".join(
         f"{PAGE_NAMES[k]}：{PERM_NAMES.get(PAGE_PERM[k], '所有角色') if PAGE_PERM[k] else '所有角色'}" for k, _, _ in PAGES))
     st.markdown("**7 张仿真数据表**：" + "、".join(f"{n}（{t}）" for t, n in TABLES) + f"，共 {len(store.merchants())} 家商户。"
                 "城市和区名沿用团队数据（深圳），商户名称为脚本随机组合，不对应任何真实企业。")
+    st.markdown("**设计文档对照**　项目主打“职业闭店识别＋证据回溯”。对具体商户，界面一律只写“非正常关停”。")
+    st.dataframe([{"设计": a, "现在": b} for a, b in (
+        ("证据回溯：给出完整的商户侧证据链和维权取证指引", "已实现：「证据回溯」页（团队权限 rights.generate＋储值关系约束、二次确认、写审计）；报告末尾有入口"),
+        ("每一项都显示取到了哪些数据、没取到哪些：可得 / 部分可得 / 不可得", "已实现：每个维度列出取证来源和可得性"),
+        ("门店核验指引（营业执照、预付卡备案、租约、卡的周期、折扣、员工、客流、转让信息）", "已实现：消费者报告里的“到店核验指引”"),
+        ("监察机关检查入口", "已有：辖区总览、审计日志、导出（监管人员）"),
+        ("商家申诉入口", "预留：本店自查页（流程是下一步）"),
+        ("职业闭店特征（A–F 六类）与红旗规则", "下一步：评分引擎和仿真数据都还没有"),
+        ("金额×期限建议表", "下一步：等调研实测给出区间"),
+        ("门店精确定位（商圈、楼层、门牌、隔壁店，门头照）", "下一步：仿真数据没有这些字段"),
+        ("证据充分度与降级规则", "下一步：评分引擎还没实现"))], hide_index=True, width="stretch")
     st.markdown("**下一步（设计里有、代码还没实现）**")
     for item in NEXT_STEPS:
         st.markdown(f"- {item}")
 
 
-PAGE_FUNCS = {"query": page_query, "self": page_self, "overview": page_overview, "audit": page_audit,
-              "config": page_config, "eval": page_eval, "about": page_about}
-PAGE_ICONS = {"query": ":material/search:", "self": ":material/storefront:", "overview": ":material/map:",
+PAGE_FUNCS = {"query": page_query, "self": page_self, "backtrack": page_backtrack, "overview": page_overview,
+              "audit": page_audit, "config": page_config, "eval": page_eval, "about": page_about}
+PAGE_ICONS = {"query": ":material/search:", "self": ":material/storefront:", "backtrack": ":material/manage_search:",
+              "overview": ":material/map:",
               "audit": ":material/receipt_long:", "config": ":material/tune:", "eval": ":material/fact_check:",
               "about": ":material/info:"}
 

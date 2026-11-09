@@ -54,6 +54,14 @@ TOOL_INFO = {
 TOOL_WHITELIST = tuple(tools.TOOL_WHITELIST)
 STORE_LEASE = ("门店租约", "读门店表的租约到期日，换算剩余月数（团队 Agent 内部读取，不是白名单工具）", "stores")
 
+# ---------------------------------------------------------------- 证据回溯：按“是谁的事”分层（设计文档的主体层 / 司法层 / 门店层 / 关联传导）
+EVIDENCE_LAYERS = (
+    ("主体层", "工商登记：主体还在不在、有没有换人", ("business_lookup",)),
+    ("司法层", "法院：涉诉、被执行、失信", ("legal_check",)),
+    ("门店层", "门店本身：租约、经营信号、投诉", ("store_lease", "risk_signals", "complaint_search")),
+    ("关联层", "关联主体：同品牌、同一法人", ("graph_query",)),
+)
+
 # ---------------------------------------------------------------- 7 张表
 TABLES = (
     ("merchants", "商户"), ("stores", "门店"), ("complaints", "投诉"), ("judicial", "司法"),
@@ -75,7 +83,7 @@ ROLE_DESC = {role: ROLE_INFO[role][1] for role in ROLES}
 
 PERM_NAMES = {
     "risk.single_own": "查询单个商户风险", "risk.full_profile": "查看完整证据",
-    "risk.aggregate": "辖区汇总", "rights.generate": "生成维权建议", "data.export": "导出数据",
+    "risk.aggregate": "辖区汇总", "rights.generate": "生成维权建议（证据回溯）", "data.export": "导出数据",
     "risk.self_view": "查看本主体评分", "audit.read": "读审计日志", "rule.config": "查看规则配置",
     "audit.delete": "删除审计日志（任何角色永久禁止）",
 }
@@ -84,6 +92,7 @@ PERM_NAMES = {
 PAGES = (
     ("query", "风险查询", "risk.single_own"),
     ("self", "本店自查", "risk.self_view"),
+    ("backtrack", "证据回溯", "rights.generate"),
     ("overview", "辖区总览", "risk.aggregate"),
     ("audit", "审计日志", "audit.read"),
     ("config", "规则配置", "rule.config"),

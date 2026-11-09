@@ -73,3 +73,17 @@ def test_state_claims_must_match_report():
     graph_missing = run(CASE_BY_KEY["normal"].query, "consumer", ["M0131"], fault="graph_query").report
     assert not state_claim_problems("图谱关联数据不可得，总分可能偏低。", graph_missing)
     assert state_claim_problems("数据完整。", graph_missing)
+
+
+
+def test_partial_dimension_gets_one_extra_line_and_may_be_called_partial():
+    from adapters.team_agent import run
+    from agent.explain import build_view, state_claim_problems
+    normal = run("帮我看看力健餐饮（福田店）的风险", "analyst", [])
+    assert all("可得性" not in d for d in build_view(normal.report, "analyst", normal.query, normal.answer)["维度"])  # 录制照常回放
+    t = run("帮我看看力健餐饮（福田店）的风险", "analyst", [], fault="risk_signals")
+    view = build_view(t.report, "analyst", t.query, t.answer)
+    assert [d["名称"] for d in view["维度"] if "可得性" in d] == ["经营稳定性", "门店经营面"]
+    assert state_claim_problems("经营稳定性有部分数据取不到，只按工商信息计分。", t.report) == []
+    assert state_claim_problems("经营稳定性数据不可得。", t.report)           # 没说“部分”就是说错了
+    assert state_claim_problems("五个维度数据完整。", t.report)

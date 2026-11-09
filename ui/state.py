@@ -22,7 +22,8 @@ def merchant_options() -> dict[str, str]:
 def init_state() -> None:
     load_dotenv()
     defaults = {"role": "consumer", "related": list(DEFAULT_RELATED), "own_merchant": "M0131", "turn": None, "case": "",
-                "query": "", "context": "", "fault": "", "goto_query": False}
+                "query": "", "context": "", "fault": "", "goto_query": False,
+                "backtrack_mid": "", "backtrack_confirm": False, "backtrack": None, "goto_backtrack": False}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = list(value) if isinstance(value, list) else value
@@ -71,13 +72,13 @@ def start_case(key: str) -> None:
     st.session_state["related"] = list(case.related)
     st.session_state["query"] = case.query
     st.session_state["context"] = ""
-    st.session_state["fault"] = ""
-    run_query(case.query, case=key)
+    run_query(case.query, case=key)          # 侧栏选了“模拟数据源不可用”就照用（演示缺数据时先选故障，再点演示）
     st.session_state["goto_query"] = True
 
 
 def rerun_for_new_role() -> None:
-    """切换角色或储值关系后，用新身份把刚才的问题再问一遍，方便对比。"""
+    """切换角色或储值关系后，用新身份把刚才的问题再问一遍，方便对比。证据回溯的结果和角色绑定，清掉重来。"""
+    clear_backtrack()
     previous = st.session_state.get("turn")
     if previous is None or previous.source != "team_agent" or not previous.query:
         st.session_state["turn"] = None
@@ -86,9 +87,10 @@ def rerun_for_new_role() -> None:
 
 
 def reset_demo() -> None:
-    for key, value in {"turn": None, "case": "", "query": "", "context": "", "fault": ""}.items():
+    for key, value in {"turn": None, "case": "", "query": "", "context": "", "fault": "", "backtrack_mid": ""}.items():
         st.session_state[key] = value
     st.session_state["related"] = list(DEFAULT_RELATED)
+    clear_backtrack()
 
 
 def open_merchant(merchant_id: str) -> None:
@@ -99,3 +101,40 @@ def open_merchant(merchant_id: str) -> None:
     st.session_state["query"] = f"帮我看看{m['name']}的风险"
     run_query(st.session_state["query"], selection=merchant_id)
     st.session_state["goto_query"] = True
+
+
+# ---------------------------------------------------------------- 证据回溯
+def backtrack_related() -> list[str]:
+    """消费者：左侧指定的储值关系＋团队储值卡表里本人真有卡的店（prepaid_cards.csv 就是“储值关系”本身）。"""
+    related = _related()
+    if st.session_state["role"] == "consumer":
+        related = sorted(set(related) | set(views.related_from_cards()))
+    return related
+
+
+def backtrack_options() -> dict[str, str]:
+    """能选的商户：消费者只列有储值关系的店；其他角色列全部（能不能调还是由团队权限判）。"""
+    names = merchant_options()
+    if st.session_state["role"] != "consumer":
+        return dict(names)
+    cards = set(views.related_from_cards())
+    return {m: names.get(m, m) + ("（储值卡表里本人有卡）" if m in cards else "") for m in backtrack_related()}
+
+
+def clear_backtrack() -> None:
+    st.session_state["backtrack"] = None
+    st.session_state["backtrack_confirm"] = False
+
+
+def run_backtrack() -> None:
+    st.session_state["backtrack"] = views.evidence_chain(st.session_state["role"], backtrack_related(),
+                                                         st.session_state.get("backtrack_mid", ""),
+                                                         bool(st.session_state.get("backtrack_confirm")),
+                                                         fault=st.session_state.get("fault", ""))
+
+
+def go_backtrack(merchant_id: str) -> None:
+    """报告页的“去证据回溯”：带上这家店跳过去，二次确认要在那边重新勾。"""
+    st.session_state["backtrack_mid"] = merchant_id
+    clear_backtrack()
+    st.session_state["goto_backtrack"] = True

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 STATE_NORMAL, STATE_ABNORMAL, STATE_UNAVAILABLE = "normal", "abnormal", "unavailable"
+# 维度的数据可得性（设计文档“分三态：可得 / 部分可得 / 不可得”）：看这一维的取证来源取到了几个
+AVAIL_FULL, AVAIL_PARTIAL, AVAIL_NONE = "full", "partial", "none"
 
 # 决策链阶段：对应团队方案里的节点（guard_input → authz → classify_intent → extract_entities/disambiguate
 # → 权限校验 → gather_evidence → score_risk → verify_facts → compose → audit）
@@ -51,6 +53,9 @@ class DimensionView:
     state: str
     evidence: list[EvidenceItem] = field(default_factory=list)
     unavailable_reason: str = ""
+    availability: str = AVAIL_FULL                              # full / partial / none
+    sources: list[str] = field(default_factory=list)            # 这一维的取证来源（工具名，含 store_lease）
+    missing_sources: list[str] = field(default_factory=list)    # 其中取不到的
 
 
 @dataclass
@@ -119,3 +124,19 @@ class TurnResult:
             if any(s.status == status for s in steps):
                 return status
         return STEP_PASS
+
+
+@dataclass
+class Backtrack:
+    """证据回溯：一家店的完整商户侧证据链（按层），加上本人在这家店的储值卡和团队 Agent 的维权建议。"""
+
+    role: str
+    merchant_id: str
+    ok: bool
+    reason: str = ""                                            # 被拒绝或没确认时的原因
+    report: Optional[Report] = None                             # 团队评分引擎的结果（分数、等级、各维证据）
+    layers: list[dict] = field(default_factory=list)            # [{"layer", "desc", "items": [{tool, label, source_id, ok, lines, record_ids, records}]}]
+    cards: list[dict] = field(default_factory=list)             # 团队 prepaid_cards 表里本人在这家店的卡
+    team_advice: str = ""                                       # 团队 Agent 维权意图的回答
+    full_profile: bool = False                                  # 当前角色能否看原始记录
+    generated_at: str = ""

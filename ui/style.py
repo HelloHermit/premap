@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 
 import streamlit as st
 
@@ -63,6 +64,7 @@ CSS = """
 .pm-bar span { display: block; height: 100%; background: #6b8fb0; }
 .pm-bar.abnormal span { background: #d0645a; }
 .pm-bar.unavailable { background: repeating-linear-gradient(45deg, #eef0f3 0 6px, #e1e4e8 6px 12px); }
+.pm-partial { font-size: 0.7rem; color: var(--pm-warn); border: 1px solid #f0d58f; background: var(--pm-warn-bg); border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; }
 .pm-sim { font-size: 0.72rem; color: #8a5a00; border: 1px solid #f0d58f; background: #fff8e6; border-radius: 4px; padding: 0 5px; margin-left: 6px; vertical-align: middle; }
 @media (max-width: 640px) {
   .pm-header h1 { font-size: 1.5rem; }
@@ -91,3 +93,11 @@ def footer() -> None:
 
 def sim_tag() -> str:
     return '<span class="pm-sim">仿真</span>'
+
+
+MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-!|>~<])")
+
+
+def md_escape(text: str) -> str:
+    """按纯文本显示：转义 Markdown 符号，链接、标题等都不会生效。"""
+    return MD_SPECIAL.sub(r"\\\1", text or "")

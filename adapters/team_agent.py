@@ -17,7 +17,7 @@ from typing import Any, Optional
 from src import agent_stub, audit, store, tools
 from src.permissions import User
 
-from .contracts import (STATE_ABNORMAL, STATE_NORMAL, STATE_UNAVAILABLE, STEP_BLOCKED, STEP_PASS, STEP_WAITING,
+from .contracts import (AVAIL_FULL, AVAIL_NONE, AVAIL_PARTIAL, STATE_ABNORMAL, STATE_NORMAL, STATE_UNAVAILABLE, STEP_BLOCKED, STEP_PASS, STEP_WAITING,
                         STEP_WARNED, Candidate, DimensionView, Report, TraceStep, TurnResult)
 from .evidence import evidence_items, tool_label
 from .registry import DIM_KEY_BY_NAME, DIM_SOURCES, LEVEL_RULE_TEXT, LEVEL_UI, ROLE_NAMES
@@ -276,18 +276,24 @@ def build_report(result: dict, rec: Optional[Recorder] = None, facts: Optional[d
     dims = []
     for d in breakdown:
         key = DIM_KEY_BY_NAME[d["dim"]]
-        missing = [s for s in DIM_SOURCES[key] if not source_ok(s, facts, mid)]
+        sources = list(DIM_SOURCES[key])
+        missing = [s for s in sources if not source_ok(s, facts, mid)]
         evidence = evidence_items(key, list(d.get("evidence") or []), mid, facts)
-        if missing:
-            reason = "、".join(tool_label(s) for s in missing) + "取不到数据"
-            dims.append(DimensionView(key, d["dim"], d["max"], None, d["score"], STATE_UNAVAILABLE, evidence, reason))
-        else:
-            dims.append(DimensionView(key, d["dim"], d["max"], d["score"], d["score"], state_of(d["score"], d["max"]), evidence))
+        reason = "、".join(tool_label(s) for s in missing) + "取不到数据" if missing else ""
+        if missing and len(missing) == len(sources):      # 一个来源都没取到：数据不可得
+            dims.append(DimensionView(key, d["dim"], d["max"], None, d["score"], STATE_UNAVAILABLE, evidence, reason,
+                                      AVAIL_NONE, sources, missing))
+        else:                                              # 全取到，或部分取到（按取到的数据计分）
+            dims.append(DimensionView(key, d["dim"], d["max"], d["score"], d["score"], state_of(d["score"], d["max"]), evidence,
+                                      reason, AVAIL_PARTIAL if missing else AVAIL_FULL, sources, missing))
     notes = []
     for d in dims:
         if d.state == STATE_UNAVAILABLE:
             notes.append(f"「{d.name}」数据不可得（{d.unavailable_reason}）：团队评分引擎目前把它按 {d.engine_score} 分计入总分，"
                          f"没有单独标记。按设计应把它的 {d.max_points} 分权重重新分配给其他维度——这是下一步，尚未实现，总分可能偏低，等级仅供参考。")
+        elif d.availability == AVAIL_PARTIAL:
+            notes.append(f"「{d.name}」部分可得（{d.unavailable_reason}）：这一维只按取到的数据计分，可能偏低。"
+                         "按设计证据充分度应降一档——这是下一步，尚未实现。")
     score = result.get("score")
     level = result.get("level")
     return Report(mid, merchant.get("name", business.get("name", "")), merchant.get("district", ""), merchant.get("category", ""),
