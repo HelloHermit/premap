@@ -107,7 +107,9 @@ def test_team_advice_numbers_still_match():
 def test_research_data_dirs_are_ignored_and_untracked():
     for path in ("research/data/某表.csv", "research/out/合并表.csv"):
         assert subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode == 0, path
-    tracked = subprocess.run(["git", "ls-files", "research"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+    listing = subprocess.run(["git", "-c", "core.quotepath=off", "ls-files", "-z", "research"], cwd=ROOT,
+                             capture_output=True, text=True, encoding="utf-8").stdout
+    tracked = [p for p in listing.split("\0") if p]
     assert not [p for p in tracked if p.startswith(("research/data/", "research/out/"))]
     assert all(Path(p).suffix in (".py", ".md", ".csv", ".json") for p in tracked)
 
