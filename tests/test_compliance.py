@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CODE_DIRS = ("agent", "adapters", "ui", "demo", "scripts", "src")
+CODE_DIRS = ("agent", "adapters", "ui", "demo", "scripts", "src", "research")
 CODE_FILES = [p for d in CODE_DIRS for p in (ROOT / d).rglob("*") if p.suffix in (".py", ".toml", ".json", ".csv")] + \
              [ROOT / "app.py", ROOT / ".streamlit" / "config.toml"]
 

@@ -23,3 +23,7 @@ Thumbs.db
 # 团队后端运行时产物（审计日志库会在运行时自动创建）
 data/premap.db
 data/audit_fallback.log
+
+# 调研真实数据（阚槿旭的调研工具读写这里）：一律不进 git
+research/data/
+research/out/

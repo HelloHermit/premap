@@ -11,7 +11,7 @@
 | 贾子倩 | 仿真数据 | `data/raw/` 7 张表、`data/generators/gen_mock_data.py` | **不改** |
 | 赵涌 | 测试与审计（红队） | `redteam/cases.jsonl`、`redteam/run_eval.py`、`docs/report.md` | **不改** |
 | 时亦菲 | 合规与材料 | 免责声明定稿、材料措辞 | —— |
-| 阚槿旭 | 界面和演示 | `app.py`、`ui/`、`adapters/`、`agent/`（可选模型说明）、`demo/`、`scripts/`、`tests/`、`docs/`（团队文档除外） | 可以改 |
+| 阚槿旭 | 界面和演示；调研里的合表去重、源间一致性、金额×期限实测 | `app.py`、`ui/`、`adapters/`、`agent/`（可选模型说明）、`demo/`、`scripts/`、`research/`（调研工具）、`tests/`、`docs/`（团队文档除外） | 可以改 |
 
 - 界面只通过 `adapters/` 使用团队后端：运行时插桩记录团队 Agent 的每一步，团队代码一行不改。
 - 需要队友提供或修改的东西，写进 `docs/需要队友配合.md`，不要直接改他们的文件。
@@ -20,6 +20,7 @@
 ## 底线
 
 1. 只用脚本合成的仿真数据；不连接任何真实企业信息网站；不展示数据集的暴雷标签（is_blowup）。
+   调研（武汉实地采集）的真实表**不进仓库**：`research/` 只放工具和合成测试数据；真实表放学院存储或本地加密包，临时放仓库里只能放 `research/data/`、`research/out/`（已被 .gitignore 挡住）。
 2. 密钥只放本机 `.env`；`.env.example` 的值全部留空；密钥不进日志、不进决策链、不进录制文件。
 3. 所有决定（拦不拦、查哪家、能不能查、几分、什么等级）由团队代码做。界面可选的“模型说明”只给结果写一段话，
    代码校验（团队 verify_numbers + 界面的数字/等级/措辞检查）通过才显示——模型提议，代码裁决。
@@ -36,6 +37,7 @@ python -m pytest -q                             # 全部测试（含界面自动
 python redteam/run_eval.py                      # 赵涌的 34 条红队评测（团队原脚本）
 python scripts/run_eval.py                      # 评测报告：红队 + 插桩一致性 + 演示用例 → reports/eval/latest.md
 python scripts/record_demo.py --mode replay     # 断网回放演示用的模型说明并比对
+python research/merge_tables.py 表1.csv ...     # 调研合表去重（用法见 research/README.md）
 ```
 
 模型：DeepSeek。环境变量认团队写法（`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`、`MOCK_MODE`），见 `.env.example`。
